@@ -21,9 +21,9 @@ type Access =
   | { status: "configuration-pending" | "login-required" }
   | { status: "ready"; workspaceId: string; realtime: "configuration-pending" | "gateway-ready" };
 
-export function LiveWorkspaceEntry({ access }: { access: Access }) {
+export function LiveWorkspaceEntry({ access, signOut, signOutError }: { access: Access; signOut?: () => void; signOutError?: string }) {
   if (access.status === "ready") return <LiveWorkspace key={access.workspaceId + access.realtime}
-    workspaceId={access.workspaceId} realtimeEnabled={access.realtime === "gateway-ready"} />;
+    workspaceId={access.workspaceId} signOut={signOut} signOutError={signOutError} realtimeEnabled={access.realtime === "gateway-ready"} />;
   return <LiveGate loginRequired={access.status === "login-required"} />;
 }
 
@@ -52,7 +52,7 @@ const connectionLabels: Record<SocketStatus, string> = {
   failed: "Failed",
 };
 
-function LiveWorkspace({ workspaceId, realtimeEnabled }: { workspaceId: string; realtimeEnabled: boolean }) {
+function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: { workspaceId: string; realtimeEnabled: boolean; signOut?: () => void; signOutError?: string }) {
   const adapter = useMemo(() => createApiWorkspace(workspaceId), [workspaceId]);
   const [items, setItems] = useState<Resource<ApiConversation[]>>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
@@ -132,6 +132,8 @@ function LiveWorkspace({ workspaceId, realtimeEnabled }: { workspaceId: string; 
           <strong>SkillConnect</strong>
         </div>
         <p className="workspace-connection" role="status">Realtime {realtimeEnabled ? connectionLabels[connection].toLowerCase() : "disconnected · gateway pending"}</p>
+        {signOut && <button type="button" className="primary-button" onClick={signOut}>Sign out</button>}
+        {signOutError && <p role="alert">{signOutError}</p>}
       </header>
       <div className="rail"><span className="workspace-mark"><BrandMark /></span></div>
       <WorkspaceSidebar conversations={conversations} activeId={conversation?.id ?? ""} choose={(id) => {
