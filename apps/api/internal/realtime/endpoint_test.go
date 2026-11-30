@@ -164,3 +164,30 @@ func TestWebSocketInboundLimits(t *testing.T) {
 	}
 	t.Fatal("rate limit did not close connection")
 }
+
+func TestCallNotificationOnlyReachesParticipantConnections(t *testing.T) {
+	hub := NewHub()
+	caller := hub.register("caller")
+	callee := hub.register("callee")
+	secondTab := hub.register("callee")
+	outsider := hub.register("outsider")
+	for _, connection := range []*client{caller, callee, secondTab, outsider} {
+		defer hub.unregister(connection)
+	}
+	hub.NotifyCall("caller", "callee")
+	for _, connection := range []*client{caller, callee, secondTab} {
+		select {
+		case frame := <-connection.outbound:
+			if !frame.private || frame.value != (response{Version: Version, Type: "call.changed"}) {
+				t.Fatalf("unexpected private frame: %#v", frame)
+			}
+		default:
+			t.Fatalf("missing notification for %s", connection.employeeID)
+		}
+	}
+	select {
+	case frame := <-outsider.outbound:
+		t.Fatalf("notification leaked to an unrelated employee: %#v", frame)
+	default:
+	}
+}

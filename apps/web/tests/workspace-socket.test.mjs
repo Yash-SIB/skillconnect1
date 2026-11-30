@@ -273,3 +273,21 @@ test("reports incomplete recovery, respects cancellation and can recover an empt
     return { messages: [message(9)] };
   }, undefined, signal), { name: "AbortError" });
 });
+
+test("call invalidation works without a conversation subscription and cleans up listeners", () => {
+  const f = fixture();
+  let refreshes = 0;
+  const dispose = f.client.watchCalls(() => refreshes++);
+  f.client.start();
+  f.sockets[0].opens();
+  f.sockets[0].receives({ version: 2, type: "call.changed" });
+  assert.equal(refreshes, 0);
+  f.sockets[0].receives({ version: 1, type: "call.changed" });
+  f.sockets[0].receives({ version: 1, type: "call.changed" });
+  assert.equal(refreshes, 2);
+  assert.deepEqual(f.sockets[0].sent, []);
+  dispose();
+  f.sockets[0].receives({ version: 1, type: "call.changed" });
+  assert.equal(refreshes, 2);
+  f.client.stop();
+});

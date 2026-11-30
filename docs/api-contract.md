@@ -96,3 +96,21 @@ The hub runs in one process. It provides no replay buffer, delivery acknowledgme
 - Transient closes and 10-second connection or command timeouts trigger up to five exponential backoff retries with jitter. A connection that lasted at least 30 seconds resets the retry budget. Policy close `1008` stops automatic retry. Go currently uses that code for expired or revoked assertions, lost membership, and rate limits. The browser also cannot distinguish an HTTP handshake rejection from a network failure. The future gateway needs an authenticated way to refresh expiring assertions and distinguish expiry from revoked access before the client can renew policy-closed connections automatically. [Browser WebSocket error reporting](https://websockets.spec.whatwg.org/#feedback-from-the-protocol)
 - After an acknowledgment, the client fetches up to ten REST pages of 100 rows from the newest page toward the oldest previously loaded REST row. It merges recovery and incoming frames by message ID while preserving the cursor for older history. If it reaches the cap or sees a repeated cursor before overlap or exhaustion, it displays an incomplete-recovery notice.
 - The REST cursor walks older history. There is no snapshot token, durable event sequence, or server replay cursor. A commit whose history position is behind the recovery boundary, or a transaction that commits between those paginated reads, can leave a gap even when the client found overlap. Recovering from the latest page and deduplicating reduces gaps but cannot prove that no message was missed.
+
+## Local DM calls
+
+These routes use the authenticated loopback MVP gateway. They require the same cookie and origin checks as messaging. Send a per-document UUID in the X-Call-Tab header. The server uses this value to coordinate tabs. Employee identity comes from the authenticated session.
+
+| Method and path | Request | Success |
+| --- | --- | --- |
+| POST /api/v1/conversations/{id}/calls | JSON with client-generated UUID id and kind (voice or video) | 201 on creation or 200 on retry, JSON with call id |
+| GET /api/v1/calls/active | No body | 200, active or recently finished snapshot, or an empty object |
+| POST /api/v1/calls/{id}/accept | No body, callee only | 200, JSON with call id |
+| POST /api/v1/calls/{id}/decline | No body, callee only | 200, JSON with call id |
+| POST /api/v1/calls/{id}/cancel | No body, caller only | 200, JSON with call id |
+| POST /api/v1/calls/{id}/end | No body, either participant | 200, JSON with call id |
+| POST /api/v1/calls/{id}/token | No body, accepted call and winning tab only | 200, no-store JSON with url and token |
+
+The active snapshot contains id, conversationId, kind, status, peer (display name), role (caller or callee), and owned (yes or no). The persisted call starts in ringing and may become accepted, declined, cancelled or missed. Either authorized participant may end an accepted call. The call UI derives connecting, connected and reconnecting states from LiveKit. A five-second outgoing cooldown and the busy check limit repeat ringing. The server permits one open call per employee and expires unanswered invitations after 30 seconds. Retry the original start UUID and call kind to recover the current result of an uncertain request. Already-applied actions return the current result when they can be reconciled for the requesting participant.
+
+After commit the hub sends only the two employees the frame {"version":1,"type":"call.changed"}. A conversation subscription is unnecessary. The frame carries no call identifiers or employee data. Clients refetch the authenticated snapshot and reconcile duplicate or missed signals with REST. See the [local calling runbook](local-calling.md).

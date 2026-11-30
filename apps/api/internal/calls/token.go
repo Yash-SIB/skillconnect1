@@ -1,0 +1,133 @@
+package calls
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+	"skillconnect/api/internal/auth"
+	"skillconnect/api/internal/service"
+)
+
+const Route = "POST /api/v1/conversations/{id}/calls/token"
+const lifetime = 2 * time.Minute
+
+var uuid = regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+type Membership interface {
+	CallParticipant(context.Context, string, string) (string, error)
+}
+
+type Handler struct {
+	members       Membership
+	endpoint, key string
+	secret        []byte
+	now           func() time.Time
+}
+
+func FromEnvironment(members Membership) (*Handler, error) {
+	endpoint, key, secret := os.Getenv("LIVEKIT_URL"), os.Getenv("LIVEKIT_API_KEY"), os.Getenv("LIVEKIT_API_SECRET")
+	if endpoint == "" && key == "" && secret == "" {
+		return nil, nil
+	}
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Scheme != "ws" || u.Hostname() != "127.0.0.1" || u.Port() == "" ||
+		u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || key == "" || secret == "" {
+		return nil, errors.New("calling requires a loopback LiveKit WebSocket URL, API key, and API secret")
+	}
+	return &Handler{members: members, endpoint: endpoint, key: key, secret: []byte(secret), now: time.Now}, nil
+}
+
+func respond(w http.ResponseWriter, status int, body map[string]string) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
+}
+
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	principal, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		respond(w, 401, map[string]string{"error": "Sign-in required."})
+		return
+	}
+	if r.ContentLength != 0 || !uuid.MatchString(r.PathValue("id")) {
+		respond(w, 400, map[string]string{"error": "Expected a DM ID and an empty body."})
+		return
+	}
+	id := r.PathValue("id")
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+	name, err := h.members.CallParticipant(ctx, principal.EmployeeID, id)
+	if errors.Is(err, service.ErrNotFound) || errors.Is(err, service.ErrForbidden) {
+		respond(w, 404, map[string]string{"error": "Direct conversation not available."})
+		return
+	}
+	if err != nil {
+		respond(w, 503, map[string]string{"error": "Calling is unavailable."})
+		return
+	}
+	h.issue(w, principal.EmployeeID, name, "skillconnect-dm-"+id)
+}
+
+func (h *Handler) issue(w http.ResponseWriter, employee, name, room string) {
+	now := h.now().UTC()
+	claims := jwt.MapClaims{
+		"iss": h.key, "sub": employee, "name": name, "nbf": now.Unix(), "exp": now.Add(lifetime).Unix(),
+		"video": map[string]any{
+			"roomJoin": true, "room": room, "canPublish": true, "canSubscribe": true,
+			"canPublishData": false, "canUpdateOwnMetadata": false, "canPublishSources": []string{"microphone", "camera"},
+		},
+		"roomConfig": map[string]int{"maxParticipants": 2},
+	}
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(h.secret)
+	if err != nil {
+		respond(w, 503, map[string]string{"error": "Calling is unavailable."})
+		return
+	}
+	respond(w, 200, map[string]string{"url": h.endpoint, "token": token})
+}
+
+func (h *Handler) roomCommand(ctx context.Context, action, id string) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	room := "skillconnect-call-" + id
+	args := map[string]any{"room": room}
+	if action == "CreateRoom" {
+		args = map[string]any{"name": room, "maxParticipants": 2, "emptyTimeout": 90, "departureTimeout": 30}
+	}
+	raw, err := json.Marshal(args)
+	if err != nil {
+		return err
+	}
+	claims := jwt.MapClaims{"iss": h.key, "exp": h.now().Add(time.Minute).Unix(), "video": map[string]bool{"roomCreate": true}}
+	proof, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(h.secret)
+	if err != nil {
+		return err
+	}
+	request, err := http.NewRequestWithContext(ctx, "POST", "http"+strings.TrimPrefix(h.endpoint, "ws")+"/twirp/livekit.RoomService/"+action, bytes.NewReader(raw))
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Authorization", "Bearer "+proof)
+	request.Header.Set("Content-Type", "application/json")
+	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	response, err := client.Do(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	if response.StatusCode == 200 || (action == "DeleteRoom" && response.StatusCode == 404) {
+		return nil
+	}
+	return errors.New("LiveKit room operation failed")
+}

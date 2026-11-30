@@ -191,6 +191,9 @@ func (e *Endpoint) writeLoop(c *client, conn *websocket.Conn, session auth.Sessi
 		case <-c.ctx.Done():
 			return
 		case next := <-c.outbound:
+			if next.private && !e.authorize(c, session, nil) {
+				return
+			}
 			if next.sub != nil {
 				if !e.hub.active(c, next.sub) {
 					continue

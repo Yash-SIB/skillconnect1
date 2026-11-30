@@ -10,10 +10,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -53,11 +55,17 @@ type Gateway struct {
 	attempts int
 }
 
+func loopbackAddress(address string) bool {
+	host, port, err := net.SplitHostPort(address)
+	number, parseErr := strconv.Atoi(port)
+	return err == nil && parseErr == nil && host == "127.0.0.1" && number > 0 && number <= 65535
+}
+
 func New(pool *pgxpool.Pool, address string) (*Gateway, error) {
-	if pool == nil || address != "127.0.0.1:8080" || pool.Config().ConnConfig.Database != "skillconnect_mvp" ||
+	if pool == nil || !loopbackAddress(address) || pool.Config().ConnConfig.Database != "skillconnect_mvp" ||
 		(pool.Config().ConnConfig.Host != "127.0.0.1" && pool.Config().ConnConfig.Host != "localhost") ||
 		len(pool.Config().ConnConfig.Fallbacks) != 0 {
-		return nil, errors.New("MVP requires 127.0.0.1:8080 and the dedicated local skillconnect_mvp database without connection fallbacks")
+		return nil, errors.New("MVP requires a 127.0.0.1 listener and the dedicated local skillconnect_mvp database without connection fallbacks")
 	}
 	g := &Gateway{
 		accounts: make(map[string]account), sessions: make(map[string]loginSession),
@@ -83,7 +91,14 @@ func New(pool *pgxpool.Pool, address string) (*Gateway, error) {
 	if g.accounts["employee-a"].hash == g.accounts["employee-b"].hash {
 		return nil, errors.New("MVP access keys must be distinct")
 	}
-	upstream := &url.URL{Scheme: "http", Host: "127.0.0.1:3000"}
+	webAddr := os.Getenv("MVP_WEB_ADDR")
+	if webAddr == "" {
+		webAddr = "127.0.0.1:3000"
+	}
+	if !loopbackAddress(webAddr) || webAddr == address {
+		return nil, errors.New("MVP web upstream must use a different 127.0.0.1 address")
+	}
+	upstream := &url.URL{Scheme: "http", Host: webAddr}
 	g.proxy = &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
 		r.SetURL(upstream)
 		r.Out.Header.Del("Cookie")

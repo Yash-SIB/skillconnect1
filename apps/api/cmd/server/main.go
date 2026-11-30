@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"skillconnect/api/internal/auth"
+	"skillconnect/api/internal/calls"
 	"skillconnect/api/internal/database"
 	"skillconnect/api/internal/httpapi"
 	"skillconnect/api/internal/mvp"
@@ -75,8 +76,18 @@ func run() error {
 	}
 	messaging.Publisher = hub
 
-	var handler http.Handler = httpapi.NewRouter(health, messaging, verifier, socket)
+	router := httpapi.NewRouter(health, messaging, verifier, socket)
+	var handler http.Handler = router
 	if gateway != nil {
+		callTokens, err := calls.FromEnvironment(repository.Messaging{Pool: pool})
+		if err != nil {
+			return err
+		}
+		if callTokens != nil {
+			invites := calls.Invitations{Pool: pool, Media: callTokens, Notify: hub.NotifyCall}
+			invites.Register(router, verifier)
+			go invites.Sweep(ctx)
+		}
 		handler = gateway.Handler(handler)
 	}
 	server := &http.Server{

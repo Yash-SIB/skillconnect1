@@ -1,4 +1,4 @@
-﻿import type { SVGProps } from "react";
+import type { SVGProps } from "react";
 
 const paths = {
   search: <><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></>,
@@ -31,6 +31,7 @@ const paths = {
   at: <><circle cx="11" cy="12" r="3"/><path d="M14 9v5a2 2 0 0 0 4 0v-2a7 7 0 1 0-3 6"/></>,
   clip: <path d="m21 11-8.2 8.2a5 5 0 0 1-7.1-7.1l9.1-9.1a3.2 3.2 0 0 1 4.5 4.5l-9.1 9.1a1.4 1.4 0 0 1-2-2l8.1-8.1"/>,
   mic: <><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0m-7 7v3m-3 0h6"/></>,
+  phone: <path d="M5 3h4l2 5-2.5 2a12 12 0 0 0 5.5 5.5l2-2.5 5 2v4a2 2 0 0 1-2 2C10 21 3 14 3 5a2 2 0 0 1 2-2Z"/>,
   video: <><rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3"/></>,
   send: <><path d="m3 4 18 8-18 8 4-8zM7 12h14"/></>,
   menu: <path d="M4 6h16M4 12h16M4 18h16"/>,

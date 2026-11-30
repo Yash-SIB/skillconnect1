@@ -183,3 +183,22 @@ func requireConversationMember(ctx context.Context, query conversationQuerier, e
 	}
 	return access, err
 }
+
+// CallParticipant restricts calling to active participants in a one-to-one conversation.
+func (r Messaging) CallParticipant(ctx context.Context, employeeID, conversationID string) (string, error) {
+	var name string
+	err := pgx.BeginTxFunc(ctx, r.Pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		access, err := requireConversationMember(ctx, tx, employeeID, conversationID)
+		if err != nil {
+			return err
+		}
+		if access.peerID == "" {
+			return service.ErrNotFound
+		}
+		if err := requireWorkspaceMember(ctx, tx, access.peerID, access.workspaceID); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, "SELECT display_name FROM users WHERE id=$1", employeeID).Scan(&name)
+	})
+	return name, err
+}

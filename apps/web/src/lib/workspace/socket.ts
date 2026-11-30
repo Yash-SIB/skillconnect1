@@ -46,6 +46,7 @@ export function createWorkspaceSocket({
 }: { enabled: boolean; onStatus: (status: SocketStatus) => void; connect?: () => SocketTransport; clock?: Clock }) {
   let socket: SocketTransport | undefined;
   let running = false;
+  let onCallChanged: (() => void) | undefined;
   let status: SocketStatus = "disconnected";
   let retries = 0;
   let openedAt: number | undefined;
@@ -151,6 +152,12 @@ export function createWorkspaceSocket({
     transport.onclose = (event) => { if (socket === transport) disconnected(event.code); };
     transport.onmessage = ({ data }) => {
       if (socket !== transport || status !== "connected") return;
+      if (typeof data === "string" && data.length < 128) {
+        try {
+          const value = JSON.parse(data);
+          if (value?.version === 1 && value.type === "call.changed") { onCallChanged?.(); return; }
+        } catch { /* The normal parser handles malformed messages. */ }
+      }
       const event = parseSocketEvent(data);
       if (!event) return;
       if (event.type === "message.created") {
@@ -188,6 +195,10 @@ export function createWorkspaceSocket({
   }
 
   return {
+    watchCalls(listener: () => void) {
+      onCallChanged = listener;
+      return () => { if (onCallChanged === listener) onCallChanged = undefined; };
+    },
     start() {
       if (!enabled || running) return;
       running = true;

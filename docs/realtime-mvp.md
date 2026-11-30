@@ -50,3 +50,5 @@ Future Google OAuth should map an administratively verified issuer and subject t
 
 After the two-session messaging demo, add a server-side LiveKit token endpoint that checks active DM membership and grants short-lived access to one room for the authenticated internal employee. Keep LiveKit API credentials on the server. Use the React `LiveKitRoom` and `RoomAudioRenderer` with microphone and camera controls, and verify two peers, permission denial, and disconnect behavior before exposing calling. [LiveKit React SDK](https://docs.livekit.io/reference/components/react/) · [LiveKit token authentication](https://docs.livekit.io/frontends/build/authentication/)
 
+
+For one-to-one voice and video, follow the [local calling runbook](local-calling.md).

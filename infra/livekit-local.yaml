@@ -1,0 +1,13 @@
+﻿# Use --dev for the documented development credentials.
+port: 7880
+bind_addresses: [127.0.0.1]
+rtc:
+  tcp_port: 0
+  udp_port: 7882
+  ips:
+    includes: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+logging:
+  level: info
+
+room:
+  auto_create: false

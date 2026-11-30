@@ -11,6 +11,7 @@ import { mayRetrySend, type Resource } from "@/lib/workspace/resource";
 import { prepareMessage } from "@/lib/workspace/sending";
 import { createWorkspaceSocket, type SocketStatus } from "@/lib/workspace/socket";
 import { ChatHeader, MessageList } from "./chat";
+import { CallSurface, useCalls } from "./direct-call";
 import { MessageComposer } from "./composer";
 import { Modal } from "./dialogs";
 import { WorkspaceSidebar } from "./navigation";
@@ -96,6 +97,16 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
     return () => controller.abort();
   }, [adapter, attempt, checkSession, expired]);
 
+  const callUnauthorized = useCallback(() => checkSession(new ApiError("http", 401)), [checkSession]);
+  const calls = useCalls(realtimeEnabled && !expired, callUnauthorized);
+  const refreshCalls = calls.refresh;
+  useEffect(() => socket.watchCalls(refreshCalls), [socket, refreshCalls]);
+  useEffect(() => {
+    if (connection !== "connected" || expired) return;
+    const timer = setTimeout(() => { void refreshCalls(); }, 0);
+    return () => clearTimeout(timer);
+  }, [connection, expired, refreshCalls]);
+
   const rememberMembers = useCallback((id: string, members: Person[]) => {
     setPeople((previous) => ({ ...previous, [id]: new Map(members.map((member) => [member.id, member])) }));
   }, []);
@@ -144,7 +155,7 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
       {conversation ? <LiveConversation key={conversation.id} conversation={conversation} adapter={adapter}
         title={title} people={people[conversation.id] ?? emptyPeople}
         rememberMembers={rememberMembers} checkSession={checkSession} pendingSend={pendingSends.get(conversation.id)}
-        rememberSend={rememberSend} socket={realtimeEnabled ? socket : undefined} /> :
+        rememberSend={rememberSend} calls={calls} socket={realtimeEnabled ? socket : undefined} /> :
         <main className="chat">
           {items.status === "loading" && <WorkspaceStatus loading="Loading conversations…" />}
           {items.status === "error" && <WorkspaceStatus error={items.error} retry={() => {
@@ -153,11 +164,12 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
           }} />}
           {items.status === "ready" && <p className="workspace-state">You don’t belong to any conversations in this workspace yet.</p>}
         </main>}
+      <CallSurface calls={calls} />
     </div>
   );
 }
 
-function LiveConversation({ conversation, adapter, title, people, rememberMembers, checkSession, pendingSend, rememberSend, socket }: {
+function LiveConversation({ conversation, adapter, title, people, rememberMembers, checkSession, pendingSend, rememberSend, socket, calls }: {
   conversation: Conversation;
   adapter: Adapter;
   title: React.Ref<HTMLHeadingElement>;
@@ -167,6 +179,7 @@ function LiveConversation({ conversation, adapter, title, people, rememberMember
   pendingSend?: SendMessageRequest;
   rememberSend: (id: string, input?: SendMessageRequest) => void;
   socket?: WorkspaceSocket;
+  calls: ReturnType<typeof useCalls>;
 }) {
   const { id } = conversation;
   const [history, setHistory] = useState<Resource<ApiMessagePage>>({ status: "loading" });
@@ -319,7 +332,10 @@ function LiveConversation({ conversation, adapter, title, people, rememberMember
 
   return (
     <main className="chat">
-      <ChatHeader conversation={conversation} titleRef={title} showMembers={() => setShowMembers(true)} />
+      <ChatHeader conversation={conversation} titleRef={title} showMembers={() => setShowMembers(true)} callControls={conversation.person && calls.ready && <div className="call-actions">
+        <IconButton icon="phone" label="Start voice call" onClick={() => calls.start(id,"voice")} />
+        <IconButton icon="video" label="Start video call" onClick={() => calls.start(id,"video")} />
+      </div>} />
       {history.status === "loading" && <WorkspaceStatus loading="Loading message history…" />}
       {history.status === "error" && <WorkspaceStatus error={history.error} retry={reload} />}
       {page && <>

@@ -25,8 +25,9 @@ type subscription struct {
 }
 
 type outbound struct {
-	value any
-	sub   *subscription
+	value   any
+	private bool
+	sub     *subscription
 }
 
 type client struct {
@@ -203,5 +204,16 @@ func (h *Hub) Shutdown(ctx context.Context) error {
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
+	}
+}
+
+// NotifyCall sends a metadata-free invalidation only to the two authenticated employees.
+func (h *Hub) NotifyCall(first, second string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for c := range h.clients {
+		if c.employeeID == first || c.employeeID == second {
+			c.enqueue(outbound{value: response{Version: Version, Type: "call.changed"}, private: true})
+		}
 	}
 }
