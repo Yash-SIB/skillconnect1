@@ -11,8 +11,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"skillconnect/api/internal/auth"
+	"skillconnect/api/internal/calls"
 	"skillconnect/api/internal/database"
 	"skillconnect/api/internal/httpapi"
+	"skillconnect/api/internal/mvp"
 	"skillconnect/api/internal/realtime"
 	"skillconnect/api/internal/repository"
 	"skillconnect/api/internal/service"
@@ -33,11 +38,13 @@ func run() error {
 		addr = "127.0.0.1:8080"
 	}
 
+	var pool *pgxpool.Pool
 	var health service.Health
 	var messaging service.Messaging
 	var authorizer realtime.Authorizer
 	if url := strings.TrimSpace(os.Getenv("DATABASE_URL")); url != "" {
-		pool, err := database.Open(ctx, url)
+		var err error
+		pool, err = database.Open(ctx, url)
 		if err != nil {
 			return err
 		}
@@ -51,15 +58,41 @@ func run() error {
 	}
 
 	hub := realtime.NewHub()
-	socket, err := realtime.NewEndpoint(hub, authorizer, os.Getenv("WS_ALLOWED_ORIGINS"))
+	origins := os.Getenv("WS_ALLOWED_ORIGINS")
+	var gateway *mvp.Gateway
+	var verifier auth.Verifier
+	if os.Getenv("SKILLCONNECT_MVP_ENABLED") == "true" {
+		var err error
+		gateway, err = mvp.New(pool, addr)
+		if err != nil {
+			return err
+		}
+		verifier = gateway
+		origins = gateway.Origin()
+	}
+	socket, err := realtime.NewEndpoint(hub, authorizer, origins)
 	if err != nil {
 		return err
 	}
 	messaging.Publisher = hub
 
+	router := httpapi.NewRouter(health, messaging, verifier, socket)
+	var handler http.Handler = router
+	if gateway != nil {
+		callTokens, err := calls.FromEnvironment(repository.Messaging{Pool: pool})
+		if err != nil {
+			return err
+		}
+		if callTokens != nil {
+			invites := calls.Invitations{Pool: pool, Media: callTokens, Notify: hub.NotifyCall}
+			invites.Register(router, verifier)
+			go invites.Sweep(ctx)
+		}
+		handler = gateway.Handler(handler)
+	}
 	server := &http.Server{
 		Addr:              addr,
-		Handler:           httpapi.NewRouter(health, messaging, nil, socket), // Real verifier is pending Google OAuth.
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,

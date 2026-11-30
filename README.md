@@ -40,3 +40,5 @@ The demo stays at `/`. The live entry point at `/workspace` shows configuration 
 ## Backend
 
 The [Go API guide](apps/api/README.md) covers the local PostgreSQL setup, migrations, health endpoint, and tests.
+
+For the local two-employee messaging demo, see the [realtime MVP runbook](docs/realtime-mvp.md).

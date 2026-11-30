@@ -1,4 +1,4 @@
-﻿@import "tailwindcss";
+@import "tailwindcss";
 
 :root {
   color-scheme: dark;
@@ -302,3 +302,34 @@ button, summary { -webkit-tap-highlight-color: transparent; }
   .format-bar .icon-button { height: 28px; }
   .composer-hint { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
+
+.direct-call { display: grid; gap: 6px; max-width: 100%; font-size: 0.85rem; }
+.call-actions, .call-video { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.call-actions button { padding: 5px 8px; }
+.call-video figure { width: clamp(100px, 24vw, 200px); margin: 0; }
+.call-video video { width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: #101417; }
+.chat-tabs:has(.direct-call) { height: auto; min-height: 38px; align-items: start; }
+
+.call-overlay { position:fixed; inset:0; z-index:45; padding:clamp(14px,3vw,36px); display:flex; flex-direction:column; gap:12px; background:#10181f; overflow:auto; }
+.call-overlay[hidden] { display:none; }
+.call-overlay header { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.call-overlay button,.call-toast button,.call-incoming button { color:var(--text); padding:8px 13px; border:1px solid #496075; border-radius:9px; }
+.call-device-feedback { display:grid; gap:6px; align-self:center; max-width:48rem; }
+.call-device-feedback:empty { display:none; }
+.call-device-feedback > div { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:8px 14px; padding:8px 12px; border:1px solid #655538; border-radius:10px; background:#25221d; color:#ffe6b4; }
+.call-device-feedback p { margin:0; }
+.call-device-feedback button { flex:none; }
+.call-stage { position:relative; min-height: clamp(245px,60vh,720px); border-radius:16px; overflow:hidden; display:grid; place-items:center; background:radial-gradient(ellipse at 50% 40%,#213945,#10191f 70%); }
+.call-stage > video { position:absolute; width:100%; height:100%; object-fit:contain; }
+.call-avatar { display:inline-grid; flex:none; place-items:center; border-radius:50%; width:3rem; height:3rem; background:#1d4b59; color:#b1ecfa; font-weight:750; }
+.call-stage > .call-avatar { width:clamp(72px,15vw,135px); height:clamp(72px,15vw,135px); font-size:clamp(26px,5vw,54px); }
+.call-caption { position:absolute; inset:auto 0 0; padding:15px; background:linear-gradient(transparent,#07131ae8); }
+.call-self { position:absolute; right:12px; top:12px; width:clamp(100px,22vw,215px); margin:0; border:1px solid #496075; border-radius:10px; overflow:hidden; min-height:70px; background:#202c33; text-align:center; }
+.call-self video { width:100%; display:block; aspect-ratio:16/9; object-fit:cover; }
+.call-dock { display:flex; gap:8px; justify-content:center; width:max-content; max-width:100%; margin:8px auto; padding:7px; border:1px solid #425662; border-radius:25px; background:#202a31; }
+.call-dock button[aria-pressed=true] { border-color:var(--blue); }
+.call-dock .call-hangup { background:#a12836; border-color:#fa9198; }
+.call-toast { position:fixed; bottom:20px; right:20px; z-index:35; display:flex; flex-wrap:wrap; align-items:center; gap:12px; max-width:calc(100vw - 40px); padding:14px; background:#202a31; border:1px solid var(--blue); border-radius:13px; }
+.call-incoming { display:grid; justify-items:center; gap:10px; padding:12px; }
+.call-camera-choice { display:inline-flex; align-items:center; gap:8px; }
+.call-camera-choice input { accent-color:var(--blue); }

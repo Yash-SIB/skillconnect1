@@ -4,10 +4,11 @@ import { Icon, type IconName } from "./icon";
 import { MessageContent } from "./message-content";
 import { Avatar, IconButton } from "./ui";
 
-export function ChatHeader({ conversation, favorite = false, toggleFavorite, open, search, showMembers, titleRef }: {
+export function ChatHeader({ conversation, favorite = false, toggleFavorite, open, search, showMembers, titleRef, callControls }: {
   conversation: Conversation; favorite?: boolean; toggleFavorite?: () => void; open?: (panel: Panel) => void; search?: () => void;
   showMembers?: () => void;
   titleRef: React.Ref<HTMLHeadingElement>;
+  callControls?: React.ReactNode;
 }) {
   return (
     <header className="chat-header">
@@ -24,7 +25,7 @@ export function ChatHeader({ conversation, favorite = false, toggleFavorite, ope
           {open && <IconButton icon="more" className="chat-more" label="More conversation details" onClick={() => open("details")} />}
         </div>
       </div>
-      <div className="chat-tabs"><span><Icon name="chat" />Messages</span></div>
+      <div className="chat-tabs"><span><Icon name="chat" />Messages</span>{callControls}</div>
     </header>
   );
 }

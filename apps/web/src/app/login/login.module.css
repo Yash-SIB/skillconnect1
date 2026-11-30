@@ -134,3 +134,7 @@
   outline: 2px solid var(--blue);
   outline-offset: 2px;
 }
+
+.mvpForm { display: grid; gap: 12px; text-align: left; }
+.mvpForm label { display: grid; gap: 4px; }
+.mvpForm input { background: #191e23; color: var(--text); border: 1px solid #657680; border-radius: 6px; padding: 9px; }

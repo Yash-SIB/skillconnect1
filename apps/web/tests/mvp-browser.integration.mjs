@@ -1,0 +1,310 @@
+
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { mkdtemp, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+
+const origin = process.env.MVP_TEST_ORIGIN ?? "http://127.0.0.1:8080";
+assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
+const channel = "f0000000-0000-4000-8000-000000000004";
+const employeeB = "f0000000-0000-4000-8000-000000000003";
+const keys = [process.env.MVP_TEST_EMPLOYEE_A_KEY, process.env.MVP_TEST_EMPLOYEE_B_KEY];
+const binary = process.env.MVP_TEST_CHROME;
+const edgeBinary = process.env.MVP_TEST_EDGE;
+const db = new URL(process.env.TEST_DATABASE_URL ?? "invalid:");
+assert.ok(binary && keys.every((key) => /^[A-Za-z0-9_-]{43}$/.test(key)));
+assert.equal(db.hostname, "127.0.0.1");
+assert.equal(db.pathname, "/skillconnect_mvp");
+
+const children = [];
+async function until(check, label) {
+  for (let i = 0; i < 100; i++) {
+    if (await check()) return;
+    await delay(150);
+  }
+  throw new Error("Timed out waiting for " + label);
+}
+
+async function browser(executable) {
+  const profile = await mkdtemp(join(tmpdir(), "skillconnect-browser-"));
+  const child = spawn(executable, ["--headless=new", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required", "--no-first-run", "--no-default-browser-check",
+    "--disable-background-networking", "--disable-gpu", "--remote-debugging-port=0",
+    "--user-data-dir=" + profile, "about:blank"], { stdio: "ignore" });
+  children.push(child);
+  let port;
+  await until(async () => {
+    try { port = (await readFile(join(profile, "DevToolsActivePort"), "utf8")).split(/\r?\n/)[0]; return Boolean(port); }
+    catch { return false; }
+  }, "browser");
+  const [tab] = (await (await fetch("http://127.0.0.1:" + port + "/json/list")).json()).filter((item) => item.type === "page");
+  const socket = new WebSocket(tab.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
+  let next = 0;
+  const pending = new Map();
+  let callSignals = 0;
+  socket.onmessage = ({ data }) => {
+    const response = JSON.parse(data);
+    pending.get(response.id)?.(response);
+    if (response.method === "Network.webSocketFrameReceived" &&
+        response.params.response.payloadData.trim() === JSON.stringify({ version: 1, type: "call.changed" })) callSignals++;
+  };
+  function call(method, params = {}) {
+    return new Promise((resolve, reject) => {
+      const id = ++next;
+      const timer = setTimeout(() => { pending.delete(id); reject(Error(method + " timed out")); }, 12000);
+      pending.set(id, (response) => {
+        clearTimeout(timer);
+        pending.delete(id);
+        if (response.error) reject(Error(response.error.message));
+        else resolve(response.result);
+      });
+      socket.send(JSON.stringify({ id, method, params }));
+    });
+  }
+  async function run(expression) {
+    const result = await call("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+    if (result.exceptionDetails) throw Error("Browser operation failed: " + result.exceptionDetails.text);
+    return result.result.value;
+  }
+  const go = (path) => call("Page.navigate", { url: origin + path });
+  const shows = (text) => run("document.body?.innerText.includes(" + JSON.stringify(text) + ")");
+  const click = (text) => run("Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim().includes(" +
+    JSON.stringify(text) + "))?.click(); true");
+  await call("Network.enable");
+  return { run, go, shows, click, call, callSignals: () => callSignals, close: () => socket.close() };
+}
+
+async function choose(browser) {
+  const needsRetry = () => browser.run("document.querySelector('.workspace-state[role=alert] button')?.click()");
+  try {
+    await until(async () => {
+      if (await browser.run("Array.from(document.querySelectorAll('button')).some(b => b.textContent.trim().includes('general'))")) return true;
+      await needsRetry();
+      return false;
+    }, "channel navigation");
+    await browser.click("general");
+    await until(async () => {
+      if (await browser.run("Boolean(document.querySelector('textarea'))")) return true;
+      await needsRetry();
+      return false;
+    }, "message composer");
+  } catch (error) {
+    const detail = await browser.run("document.body?.innerText.slice(0, 400)");
+    throw new Error("Channel navigation did not load. Browser displayed " + JSON.stringify(detail), { cause: error });
+  }
+}
+async function login(browser, account, key) {
+  await browser.go("/login");
+  await until(() => browser.run("Boolean(document.querySelector('input[name=account]'))"), "login form");
+  // Wait for React to hydrate before submitting the actual form.
+  await until(() => browser.run("Boolean(document.querySelector('form') && Object.keys(document.querySelector('form')).some(k => k.startsWith('__reactProps')))"), "login hydration");
+  await browser.run("(() => { document.querySelector('input[name=account]').value=" + JSON.stringify(account) +
+    ";document.querySelector('input[name=key]').value=" + JSON.stringify(key) + ";document.querySelector('form').requestSubmit(); return true; })()");
+  await until(() => browser.shows("Realtime connected"), account + " authenticated socket");
+  await choose(browser);
+}
+async function send(browser, body) {
+  await browser.run("(() => { const field = document.querySelector('textarea'); const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; setter.call(field," +
+    JSON.stringify(body) + "); field.dispatchEvent(new Event('input',{bubbles:true})); return true; })()");
+  await until(() => browser.run("Array.from(document.querySelectorAll('button')).some(b=>b.getAttribute('aria-label')==='Send message' && !b.disabled)"), "send enabled");
+  await browser.run("document.querySelector('button[aria-label=\"Send message\"]').click(); true");
+}
+function membership(value) {
+  const command = "UPDATE conversation_members SET left_at=" + value + " WHERE user_id='" + employeeB + "' AND conversation_id='" + channel + "'";
+  const run = spawnSync("psql.exe", ["--no-password", "--dbname", db.href, "--set", "ON_ERROR_STOP=1", "--command", command], { stdio: "ignore" });
+  assert.equal(run.status, 0, "fixture membership change");
+}
+
+let a, b;
+try {
+  const forged = await fetch(origin + "/api/v1/conversations/" + channel + "/messages", {
+    headers: { Authorization: "Bearer caller-selected-identity" },
+  });
+  assert.equal(forged.status, 401);
+  const crossOrigin = await fetch(origin + "/api/mvp/login", {
+    method: "POST", headers: { Origin: "https://different-origin.example", "Content-Type": "application/json" }, body: "{}",
+  });
+  assert.equal(crossOrigin.status, 403);
+  [a,b] = await Promise.all([browser(binary),browser(edgeBinary ?? binary)]);
+  await Promise.all([login(a, "employee-a", keys[0]), login(b, "employee-b", keys[1])]);
+  const messageA = "Hello from Employee A";
+  const messageB = "Hello from Employee B";
+  assert.equal(await b.shows(messageA), false, "use a fresh fixture database");
+  assert.equal(await a.shows(messageB), false, "use a fresh fixture database");
+  await send(a,messageA);
+  await until(() => b.shows(messageA), "B receives A without refreshing");
+  await send(b,messageB);
+  await until(() => a.shows(messageB), "A receives B without refreshing");
+  for (const account of [a,b]) {
+    const previousPage = await account.run("performance.timeOrigin");
+    await account.go("/workspace");
+    await until(async () => await account.run("performance.timeOrigin") !== previousPage, "fresh document after reload");
+    await choose(account);
+    await until(async () => await account.shows(messageA) && await account.shows(messageB), "database history after reload");
+  }
+
+  if (edgeBinary) {
+    const dm = "f0000000-0000-4000-8000-000000000005";
+    const path = "/api/v1/conversations/" + dm + "/calls";
+    assert.equal((await fetch(origin + path, { method: "POST", headers: { Origin: origin } })).status, 401);
+    const action = (browser, label) => browser.run("document.querySelector('[aria-label=\"" + label + "\"]')?.click(); true");
+    const pickDM = () => a.run("Array.from(document.querySelectorAll('.conversation-row')).find(row=>/Direct message|Employee B/.test(row.textContent))?.click(); true");
+    await pickDM();
+    await until(() => a.run("Boolean(document.querySelector('[aria-label=\"Start voice call\"]'))"), "DM controls");
+    const invite = async (kind) => {
+      const signals = b.callSignals();
+      await until(() => a.run("Boolean(document.querySelector('[aria-label=\"Start " + kind + " call\"]:not(:disabled)'))"), "caller DM controls");
+      await action(a,"Start "+kind+" call");
+      await until(() => b.callSignals() > signals, "recipient WebSocket invalidation");
+      await until(() => b.shows("Incoming "+kind+" call"),"incoming invitation while recipient is in another conversation");
+      await until(() => a.shows("Cancel call"), "caller ringing controls");
+    };
+    const connected = (browser) => until(() => browser.run("Array.from(document.querySelectorAll('.call-caption [role=status]')).some(x=>x.textContent.startsWith('Connected'))"), "both participants connected");
+    const audio = (browser) => until(() => browser.run("Array.from(document.querySelectorAll('audio')).some(x=>x.currentTime>0 && x.srcObject?.getAudioTracks().some(t=>t.readyState==='live'))"), "remote audio");
+    const end = async () => {
+      await action(a,"End call");
+      for (const browser of [a,b]) await until(() => browser.shows("Call ended"),"call ended");
+      assert.equal(await a.run("Boolean(document.querySelector('.call-overlay'))"),false);
+      assert.equal(await b.run("Boolean(document.querySelector('.call-overlay'))"),false);
+    };
+    const waitLimit = () => delay(5200);
+    await invite("voice");
+    await b.click("Decline");
+    await until(() => a.shows("Call declined"),"decline reached caller");
+    await waitLimit();
+    await invite("voice");
+    await a.click("Cancel call");
+    await until(() => b.shows("Call cancelled"),"cancellation reached recipient");
+    await waitLimit();
+    await invite("voice");
+    const expire = spawnSync("psql.exe",["--no-password","--dbname",db.href,"--set","ON_ERROR_STOP=1","--command",
+      "UPDATE calls SET expires_at=now() WHERE status='ringing' AND conversation_id='"+dm+"'"],{stdio:"ignore"});
+    assert.equal(expire.status,0);
+    await until(async () => await a.shows("Missed call") && await b.shows("Missed call"),"timeout reached both participants");
+    await waitLimit();
+    await invite("voice");
+    await b.click("Accept");
+    await Promise.all([connected(a),connected(b),audio(a),audio(b)]);
+    await action(a,"Mute microphone");
+    await until(() => a.run("Boolean(document.querySelector('[aria-label=\"Unmute microphone\"]'))"),"microphone muted");
+    await action(a,"Unmute microphone");
+    await until(() => a.run("Boolean(document.querySelector('[aria-label=\"Mute microphone\"]'))"),"microphone restored");
+    await a.click("Back to messages");
+    await until(() => a.shows("Return to call"),"minimized call");
+    await audio(a);
+    await a.click("Return to call");
+    await end();
+    console.log("Real voice invitation, decline, cancel, expiry, acceptance, mute, and end passed.");
+    await waitLimit();
+    // Fail only Edge's local inputs. Chrome publishes normally over the real room.
+    await b.run("(" + (() => {
+      const devices = navigator.mediaDevices;
+      const acquire = devices.getUserMedia.bind(devices);
+      window.callTestInputErrors = { audio: "NotAllowedError", video: "NotReadableError" };
+      window.callTestInputTracks = [];
+      devices.getUserMedia = async (constraints) => {
+        const name = (constraints.audio && window.callTestInputErrors.audio) ||
+          (constraints.video && window.callTestInputErrors.video);
+        if (name) throw new DOMException("Injected browser capture failure", name);
+        const stream = await acquire(constraints);
+        window.callTestInputTracks.push(...stream.getTracks());
+        return stream;
+      };
+    }).toString() + ")()");
+    await invite("video");
+    await until(() => a.run("Boolean(document.querySelector('.call-camera-choice input'))"), "caller camera choice");
+    await a.run("document.querySelector('.call-camera-choice input').click()");
+    await b.click("Accept");
+    await Promise.all([connected(a), connected(b), audio(b)]);
+    assert.equal(await a.run("document.querySelector('.call-self video') === null"), true);
+    assert.equal(await a.run("document.querySelector('[aria-label=\"Turn camera on\"]').ariaPressed"), "false");
+    await action(a, "Turn camera on");
+    await until(() => b.shows("Your camera may be in use by another application."), "camera busy warning");
+    await until(() => b.shows("Microphone access is blocked."), "microphone permission warning");
+    assert.equal(await b.shows("Others can't hear you."), true);
+    assert.equal(await b.shows("Unable to connect to the call."), false);
+    assert.equal(await b.run("document.querySelector('.call-self video') === null"), true);
+    assert.equal(await b.run("document.querySelector('[aria-label=\"Turn camera on\"]').ariaPressed"), "false");
+    assert.equal(await b.run("document.querySelector('[aria-label=\"Unmute microphone\"]').ariaPressed"), "false");
+    await until(() => b.run("Boolean(document.querySelector('.call-stage > video')?.videoWidth)"), "remote video plays with both local inputs unavailable");
+
+    await b.run("delete window.callTestInputErrors.video");
+    await b.click("Retry camera");
+    await until(() => b.run("Boolean(document.querySelector('.call-self video')?.videoWidth)"), "retry camera succeeds");
+    assert.equal(await b.shows("Your camera may be in use"), false);
+    assert.equal(await b.shows("Microphone access is blocked."), true);
+
+    await b.run("delete window.callTestInputErrors.audio");
+    await b.click("Retry microphone");
+    await audio(a);
+    assert.equal(await b.shows("Microphone access is blocked."), false);
+
+    await b.run("(" + (() => {
+      window.callTestInputErrors.video = "NotFoundError";
+      const camera = window.callTestInputTracks.find(track => track.kind === "video" && track.readyState === "live");
+      camera.stop();
+      camera.dispatchEvent(new Event("ended"));
+    }).toString() + ")()");
+    await until(() => b.shows("Your camera was disconnected."), "camera unplug warning");
+    await b.click("Retry camera");
+    await until(() => b.shows("No camera was found."), "camera missing warning after retry");
+    await b.run("delete window.callTestInputErrors.video");
+    await b.click("Retry camera");
+    for (const browser of [a,b]) {
+      await until(() => browser.run("Array.from(document.querySelectorAll('.call-stage video')).filter(x=>x.currentTime>0 && x.videoWidth>0).length===2"), "local and remote video");
+    }
+    await a.call("Emulation.setDeviceMetricsOverride", { width: 390, height: 640, deviceScaleFactor: 1, mobile: false });
+    await until(() => a.run("(() => {const overlay = document.querySelector('.call-overlay'); const dock = document.querySelector('.call-dock').getBoundingClientRect(); return innerWidth === 390 && overlay.scrollWidth <= innerWidth && dock.bottom <= innerHeight && dock.left >= 0 && dock.right <= innerWidth;})()"), "call controls fit the narrow viewport");
+    await a.call("Emulation.clearDeviceMetricsOverride");
+    await action(a,"Turn camera off");
+    await until(() => a.run("Boolean(document.querySelector('[aria-label=\"Turn camera on\"]'))"),"camera muted");
+    await action(a,"Turn camera on");
+    await until(() => a.run("Boolean(document.querySelector('[aria-label=\"Turn camera off\"]'))"),"camera restored");
+    await a.run("window.callTestLocalTracks=document.querySelector('.call-self video').srcObject.getVideoTracks(); true");
+    await end();
+    await until(() => a.run("window.callTestLocalTracks.every(t=>t.readyState==='ended')"),"local camera tracks stopped");
+    await choose(a);
+    await until(() => b.run("window.callTestInputTracks.every(track => track.readyState === 'ended')"), "all captured Edge tracks stopped");
+    console.log("Real LiveKit video, independent capture errors and retries, device removal, remote media, controls, and cleanup passed.");
+
+    await waitLimit();
+    await pickDM();
+    // Keep the authenticated token request and make the SDK dial an unreachable loopback endpoint.
+    await b.run("(" + (() => {
+      const fetchOriginal = window.fetch.bind(window);
+      window.fetch = async (input, options) => {
+        const response = await fetchOriginal(input, options);
+        if (typeof input !== "string" || !/\/calls\/[^/]+\/token$/.test(input) || !response.ok) return response;
+        const value = await response.json();
+        return Response.json({ ...value, url: "ws://127.0.0.1:1" });
+      };
+    }).toString() + ")()");
+    await invite("voice");
+    await b.click("Accept");
+    await until(() => b.shows("Unable to connect to the call."), "genuine LiveKit connection failure");
+    assert.equal(await b.run("document.querySelector('.call-caption [role=status]').textContent.startsWith('Connected')"), false);
+    assert.equal(await b.shows("Microphone access is blocked."), false);
+    await end();
+    await choose(a);
+  }
+
+  membership("now()");
+  try {
+    const status = await b.run("Promise.all([fetch('/api/v1/conversations/" + channel + "/messages').then(r=>r.status)," +
+      "fetch('/api/v1/conversations/" + channel + "/messages',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_id:crypto.randomUUID(),body:'denied'})}).then(r=>r.status)])");
+    assert.deepEqual(status,[404,404]);
+  } finally { membership("NULL"); }
+  await b.click("Sign out");
+  await until(() => b.shows("individually provisioned access key"), "sign-out");
+  assert.equal(await b.run("fetch('/api/v1/conversations/" + channel + "/messages').then(r=>r.status)"),401);
+  assert.equal(await b.run("new Promise(resolve=>{const ws=new WebSocket(location.origin.replace('http:', 'ws:') + '/api/v1/ws'); ws.onopen=()=>{ws.close();resolve(false)}; ws.onerror=()=>resolve(true);})"),true);
+  console.log("Two isolated Chromium sessions passed bidirectional live delivery, persisted history, nonmember read/write denial, and post-logout REST and socket denial.");
+} finally {
+  a?.close();
+  b?.close();
+  for (const child of children) {
+    if (child.pid) spawnSync("taskkill.exe", ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore" });
+  }
+}
