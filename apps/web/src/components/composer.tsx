@@ -39,7 +39,7 @@ function ComposerPicker({ picker, close, select, teammates }: { picker: Picker; 
   );
 }
 
-export function MessageComposer({ conversation, draft, attachments = [], change, addAttachments, removeAttachment, send, open, inputRef, teammates = [], busy = false }: {
+export function MessageComposer({ conversation, draft, attachments = [], change, addAttachments, removeAttachment, send, open, inputRef, teammates = [], busy = false, compact = false }: {
   conversation: Conversation;
   draft: string;
   attachments?: string[];
@@ -51,8 +51,9 @@ export function MessageComposer({ conversation, draft, attachments = [], change,
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
   teammates?: Person[];
   busy?: boolean;
+  compact?: boolean;
 }) {
-  const [format, setFormat] = useState(true);
+  const [format, setFormat] = useState(!compact);
   const [picker, setPicker] = useState<Picker | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const shortcutId = useId();

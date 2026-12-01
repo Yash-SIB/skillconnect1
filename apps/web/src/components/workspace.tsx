@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+
 import { useEffect, useRef, useState } from "react";
  import { demoWorkspace } from "@/lib/workspace/demo-adapter";
  import { conversationLabel, messageTime, type Panel, type Person, type Task } from "@/lib/workspace/models";
@@ -165,6 +167,7 @@ export function Workspace() {
           <strong>SkillConnect</strong>
         </div>
         <button type="button" className="global-search" onClick={() => openSearch("all")}><Icon name="search" /><span>Search Skillinabox</span><kbd>Ctrl K</kbd></button>
+        <div className="preview-actions"><span>Demo preview</span><Link href="/login">Employee sign-in</Link></div>
       </header>
       <NavigationRail profile={profile} open={setPanel} home={() => choose(demoWorkspace.home.id)} />
       <WorkspaceSidebar conversations={conversations} activeId={activeId} choose={choose} open={setPanel} done={done} homeId={demoWorkspace.home.id} mobileOpen={mobileOpen} closeMobile={closeNavigation} closeButtonRef={closeNavigationButton} focusComposer={() => {

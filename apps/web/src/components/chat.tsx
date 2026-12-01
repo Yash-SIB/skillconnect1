@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef } from "react";
  import { conversationLabel, type Conversation, type Message, type Panel } from "@/lib/workspace/models";
 import { Icon, type IconName } from "./icon";
 import { MessageContent } from "./message-content";
@@ -13,9 +13,10 @@ export function ChatHeader({ conversation, favorite = false, toggleFavorite, ope
   return (
     <header className="chat-header">
       <div className="chat-titlebar">
-        <div className="chat-title">{conversation.person ? <Avatar person={conversation.person} status /> : <Icon name={conversation.private ? "lock" : "hash"} />}<h1 ref={titleRef} tabIndex={-1}>{conversation.name}</h1></div>
+        <div className="chat-title">{conversation.person ? <Avatar person={conversation.person} status={Boolean(open)} /> : <Icon name={conversation.private ? "lock" : "hash"} />}<h1 ref={titleRef} tabIndex={-1}>{conversation.name}</h1></div>
         {toggleFavorite && <IconButton icon="star" label="Favorite conversation" aria-pressed={favorite} className={favorite ? "favorite" : ""} onClick={toggleFavorite} />}
         <div className="chat-actions">
+          {callControls}
           {showMembers && <IconButton icon="users" label="Conversation members" onClick={showMembers} />}
           {open && <>
             <IconButton icon="users" label="Conversation details" onClick={() => open("details")} />
@@ -25,7 +26,7 @@ export function ChatHeader({ conversation, favorite = false, toggleFavorite, ope
           {open && <IconButton icon="more" className="chat-more" label="More conversation details" onClick={() => open("details")} />}
         </div>
       </div>
-      <div className="chat-tabs"><span><Icon name="chat" />Messages</span>{callControls}</div>
+      <div className="chat-tabs"><span><Icon name="chat" />Messages</span></div>
     </header>
   );
 }
@@ -36,13 +37,13 @@ const cards: { panel: Panel; icon: IconName; title: string; detail: string; them
   { panel: "invite", icon: "userPlus", title: "Invite teammates", detail: "Bring the team together.", theme: "yellow" },
 ];
 
-function ChannelWelcome({ conversation, empty, open }: { conversation: Conversation; empty: boolean; open: (panel: Panel) => void }) {
+function ChannelWelcome({ conversation, empty, open }: { conversation: Conversation; empty: boolean; open?: (panel: Panel) => void }) {
   return (
     <section className="welcome" aria-labelledby="welcome-title">
       <div className="welcome-banner">
         <div className="welcome-copy">
           <h2 id="welcome-title">Welcome to <span>{conversationLabel(conversation)}</span></h2>
-          <p>{conversation.description}</p>
+          <p>{open ? conversation.description : conversation.private ? "Private channel for members of this conversation." : "Channel for sharing updates and having conversations."}</p>
           {empty && <p className="welcome-prompt">Send the first message to start the conversation.</p>}
         </div>
         <div className="welcome-art" aria-hidden="true">
@@ -53,7 +54,7 @@ function ChannelWelcome({ conversation, empty, open }: { conversation: Conversat
           <i className="art-dot art-dot-one" /><i className="art-dot art-dot-two" />
         </div>
       </div>
-      <div className="welcome-cards">
+      {open && <div className="welcome-cards">
         {cards.map(({ panel, icon, title, detail, theme }) => (
           <button type="button" key={panel} className={`welcome-card ${theme}`} onClick={() => open(panel)}>
             <span className="card-icon"><Icon name={icon} /></span>
@@ -62,24 +63,28 @@ function ChannelWelcome({ conversation, empty, open }: { conversation: Conversat
             <small>{detail}</small>
           </button>
         ))}
-      </div>
+      </div>}
     </section>
   );
 }
 
-export function MessageList({ conversation, messages, open, target, historyControl }: {
+export function MessageList({ conversation, messages, open, target, historyControl, live, showBeginning, sentId }: {
   conversation: Conversation; messages: Message[]; open?: (panel: Panel) => void; target?: { id: string }; historyControl?: React.ReactNode;
+  live?: boolean; showBeginning?: boolean; sentId?: string;
 }) {
   const scroll = useRef<HTMLDivElement>(null);
   const latest = messages.at(-1);
   const latestId = latest?.id;
   const lastFromProfile = latest?.author.id === "you";
+  const firstId = messages[0]?.id;
+  const follow = useRef(true);
+  const previous = useRef<{ firstId?: string; firstTop: number; sentId?: string }>(null);
   const empty = messages.length === 0;
-  const showWelcome = open && !conversation.person && (conversation.id === "general" || empty);
+  const showWelcome = !conversation.person && (live ? showBeginning : open && (conversation.id === "general" || empty));
 
   useEffect(() => {
     const container = scroll.current;
-    if (!container) return;
+    if (!container || live) return;
 
     const result = target && document.getElementById("message-" + target.id);
     if (result) {
@@ -88,28 +93,56 @@ export function MessageList({ conversation, messages, open, target, historyContr
     } else if (latestId && (lastFromProfile || conversation.id !== "general")) {
       container.scrollTop = container.scrollHeight;
     }
-  }, [conversation.id, latestId, lastFromProfile, target]);
+  }, [conversation.id, latestId, lastFromProfile, live, target]);
+
+  useLayoutEffect(() => {
+    const container = scroll.current;
+    if (!live || !container) return;
+
+    const top = (id: string) => {
+      const row = document.getElementById("message-" + id);
+      return row && container.contains(row)
+        ? row.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop
+        : undefined;
+    };
+    const old = previous.current;
+    if (follow.current || (sentId && sentId !== old?.sentId)) {
+      container.scrollTop = container.scrollHeight;
+      follow.current = true;
+    } else if (old?.firstId) {
+      const anchor = top(old.firstId);
+      if (anchor !== undefined) container.scrollTop += anchor - old.firstTop;
+    }
+    previous.current = { firstId, firstTop: firstId ? (top(firstId) ?? 0) : 0, sentId };
+  }, [firstId, latestId, live, sentId, showBeginning]);
 
   return (
-    <div className="timeline" ref={scroll} role="region" aria-label="Conversation history" tabIndex={0}>
+    <div className="timeline" ref={scroll} role="region" aria-label="Conversation history" tabIndex={0} onScroll={live ? (event) => {
+      const { scrollHeight, clientHeight, scrollTop } = event.currentTarget;
+      follow.current = scrollHeight - clientHeight - scrollTop < 64;
+    } : undefined}>
       <div className={`timeline-content ${empty ? "timeline-empty" : ""}`}>
-        {showWelcome && open && <ChannelWelcome conversation={conversation} empty={empty} open={open} />}
+        {showWelcome && <ChannelWelcome conversation={conversation} empty={empty} open={open} />}
         {!showWelcome && empty && (
           <section className="conversation-intro">
             {conversation.person && <Avatar person={conversation.person} />}
             <h2>{conversationLabel(conversation)}</h2>
-            <p>{conversation.description} Send a message to get started.</p>
+            <p>{conversation.description ? conversation.description + " " : ""}Send a message to get started.</p>
           </section>
         )}
         <div className="message-stream">
           {historyControl}
           {!empty && open && <div className="date-line"><span>Today</span></div>}
           <div role="log" aria-label="Messages" className="message-log">
-            {messages.map((message) => (
-              <article id={"message-" + message.id} key={message.id} className={target?.id === message.id ? "message message-target" : "message"}>
+            {messages.map((message, index) => (
+              <Fragment key={message.id}>
+              {message.createdAt && dateLabel(message.createdAt) !== dateLabel(messages[index - 1]?.createdAt) &&
+                <div className="date-line"><span>{dateLabel(message.createdAt)}</span></div>}
+              <article id={"message-" + message.id} className={target?.id === message.id ? "message message-target" : "message"}>
                 <Avatar person={message.author} />
                 <div className="message-body">
-                  <div className="message-heading"><strong>{message.author.name}</strong><span>{message.time}</span></div>
+                  <div className="message-heading"><strong>{message.author.name}</strong>{message.createdAt
+                    ? <time dateTime={message.createdAt}>{message.time}</time> : <span>{message.time}</span>}</div>
                   {message.text && <MessageContent text={message.text} />}
                   {!!message.attachments?.length && (
                     <ul className="sent-attachments" aria-label="Attachment previews">
@@ -118,10 +151,15 @@ export function MessageList({ conversation, messages, open, target, historyContr
                   )}
                 </div>
               </article>
+              </Fragment>
             ))}
           </div>
         </div>
       </div>
     </div>
   );
+}
+
+function dateLabel(iso?: string) {
+  return iso ? new Date(iso).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric", year: "numeric" }) : undefined;
 }

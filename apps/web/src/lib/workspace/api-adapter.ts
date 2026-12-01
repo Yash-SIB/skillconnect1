@@ -26,7 +26,8 @@ export function displayMessage(item: ApiMessage, members: ReadonlyMap<string, Pe
     id: item.id,
     author: members.get(item.sender_id) ?? unknownPerson(item.sender_id, "Unavailable member"),
     text: item.body,
-    time: new Date(item.created_at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }),
+    time: new Date(item.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }),
+    createdAt: item.created_at,
   };
 }
 
