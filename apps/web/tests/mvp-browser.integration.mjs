@@ -1,7 +1,7 @@
 
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -20,7 +20,7 @@ assert.equal(db.pathname, "/skillconnect_mvp");
 
 const children = [];
 async function until(check, label) {
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < 150; i++) {
     if (await check()) return;
     await delay(150);
   }
@@ -30,7 +30,7 @@ async function until(check, label) {
 async function browser(executable) {
   const profile = await mkdtemp(join(tmpdir(), "skillconnect-browser-"));
   const child = spawn(executable, ["--headless=new", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required", "--no-first-run", "--no-default-browser-check",
-    "--disable-background-networking", "--disable-gpu", "--remote-debugging-port=0",
+    "--disable-background-networking", "--window-size=1440,960", "--disable-gpu", "--remote-debugging-port=0",
     "--user-data-dir=" + profile, "about:blank"], { stdio: "ignore" });
   children.push(child);
   let port;
@@ -65,14 +65,35 @@ async function browser(executable) {
   }
   async function run(expression) {
     const result = await call("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
-    if (result.exceptionDetails) throw Error("Browser operation failed: " + result.exceptionDetails.text);
+    if (result.exceptionDetails) throw Error("Browser operation failed: " + (result.exceptionDetails.exception?.description ?? result.exceptionDetails.text));
     return result.result.value;
   }
   const go = (path) => call("Page.navigate", { url: origin + path });
   const shows = (text) => run("document.body?.innerText.includes(" + JSON.stringify(text) + ")");
   const click = (text) => run("Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim().includes(" +
     JSON.stringify(text) + "))?.click(); true");
+  await call("Page.enable");
   await call("Network.enable");
+  await call("Page.addScriptToEvaluateOnNewDocument", { source: "(" + (() => {
+    if (window.workspaceTestSockets) return;
+    window.workspaceTestSockets = [];
+    window.workspaceTestMediaSockets = [];
+    window.WebSocket = class extends WebSocket {
+      constructor(url, ...protocols) {
+        const path = new URL(url, location.href).pathname;
+        if (window.workspaceTestOffline && path === "/api/v1/ws") throw new Error("Test socket offline");
+        super(url, ...protocols);
+        if (path === "/api/v1/ws") {
+          this.commands = [];
+          window.workspaceTestSockets.push(this);
+        } else if (path.startsWith("/rtc")) window.workspaceTestMediaSockets.push(this);
+      }
+      send(data) {
+        if (this.commands && typeof data === "string") this.commands.push(JSON.parse(data));
+        return super.send(data);
+      }
+    };
+  }).toString() + ")()", runImmediately: true });
   return { run, go, shows, click, call, callSignals: () => callSignals, close: () => socket.close() };
 }
 
@@ -95,22 +116,47 @@ async function choose(browser) {
     throw new Error("Channel navigation did not load. Browser displayed " + JSON.stringify(detail), { cause: error });
   }
 }
-async function login(browser, account, key) {
+async function login(browser, account, key, retry = true) {
   await browser.go("/login");
   await until(() => browser.run("Boolean(document.querySelector('input[name=account]'))"), "login form");
   // Wait for React to hydrate before submitting the actual form.
-  await until(() => browser.run("Boolean(document.querySelector('form') && Object.keys(document.querySelector('form')).some(k => k.startsWith('__reactProps')))"), "login hydration");
+  await until(() => browser.run("Boolean(document.querySelector('form') && Object.keys(document.querySelector('input[name=account]')?.form ?? {}).some(k => k.startsWith('__reactProps')))"), "login hydration");
   await browser.run("(() => { document.querySelector('input[name=account]').value=" + JSON.stringify(account) +
     ";document.querySelector('input[name=key]').value=" + JSON.stringify(key) + ";document.querySelector('form').requestSubmit(); return true; })()");
-  await until(() => browser.shows("Realtime connected"), account + " authenticated socket");
+  try {
+    await until(() => browser.run("document.querySelector('.workspace-connection')?.dataset.connected === 'true'"), account + " authenticated socket");
+  } catch (error) {
+    const view = await browser.run("({ page: location.pathname, text: document.body?.innerText.slice(0, 260), sockets: window.workspaceTestSockets?.length })");
+    if (retry && view.page === "/workspace" && view.text.includes("A current employee session is required.")) {
+      await login(browser, account, key, false);
+      return;
+    }
+    throw new Error(account + " could not connect: " + JSON.stringify(view), { cause: error });
+  }
   await choose(browser);
 }
-async function send(browser, body) {
+async function send(browser, body, enter = false) {
   await browser.run("(() => { const field = document.querySelector('textarea'); const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; setter.call(field," +
     JSON.stringify(body) + "); field.dispatchEvent(new Event('input',{bubbles:true})); return true; })()");
   await until(() => browser.run("Array.from(document.querySelectorAll('button')).some(b=>b.getAttribute('aria-label')==='Send message' && !b.disabled)"), "send enabled");
-  await browser.run("document.querySelector('button[aria-label=\"Send message\"]').click(); true");
+  if (enter) await browser.run("document.querySelector('textarea').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))");
+  else await browser.run("document.querySelector('button[aria-label=\"Send message\"]').click(); true");
 }
+async function takeScreenshot(browser, name) {
+  const folder = process.env.MVP_TEST_SCREENSHOTS;
+  if (!folder) return;
+  await mkdir(folder, { recursive: true });
+  await browser.call("Emulation.setDeviceMetricsOverride", { width: 1440, height: 960, deviceScaleFactor: 1, mobile: false });
+  const screenshot = await browser.call("Page.captureScreenshot", { format: "png" });
+  await writeFile(join(folder, name), Buffer.from(screenshot.data, "base64"));
+  await browser.call("Emulation.clearDeviceMetricsOverride");
+}
+
+async function renderedConversation(browser, name) {
+  await until(() => browser.run("document.querySelector('[aria-current=page].conversation-row > span:last-child')?.textContent.trim() === " + JSON.stringify(name)), name + " selected in sidebar");
+  await until(() => browser.run("document.querySelector('.chat-title h1')?.textContent === " + JSON.stringify(name)), name + " in conversation header");
+}
+
 function membership(value) {
   const command = "UPDATE conversation_members SET left_at=" + value + " WHERE user_id='" + employeeB + "' AND conversation_id='" + channel + "'";
   const run = spawnSync("psql.exe", ["--no-password", "--dbname", db.href, "--set", "ON_ERROR_STOP=1", "--command", command], { stdio: "ignore" });
@@ -127,13 +173,42 @@ try {
     method: "POST", headers: { Origin: "https://different-origin.example", "Content-Type": "application/json" }, body: "{}",
   });
   assert.equal(crossOrigin.status, 403);
-  [a,b] = await Promise.all([browser(binary),browser(edgeBinary ?? binary)]);
-  await Promise.all([login(a, "employee-a", keys[0]), login(b, "employee-b", keys[1])]);
+  a = await browser(binary);
+  await login(a, "employee-a", keys[0]);
+  b = await browser(edgeBinary ?? binary);
+  await login(b, "employee-b", keys[1]);
+  await renderedConversation(a, "general");
+  await until(() => a.run("Array.from(document.querySelectorAll('.conversation-row > span:last-child')).some(row => row.textContent.trim() === 'Employee B')"), "real DM peer while channel is selected");
+  assert.deepEqual(await a.run("Array.from(document.querySelectorAll('.conversation-row > span:last-child'), row => row.textContent.trim())"), ["general", "Employee B"]);
+  await a.click("Sidebar");
+  assert.equal(await a.run("document.querySelector('#workspace-sidebar').hidden"), true);
+  await a.click("Sidebar");
+  assert.equal(await a.run("document.querySelector('#workspace-sidebar').hidden"), false);
+  await a.run("document.querySelector('.side-group summary').click()");
+  assert.equal(await a.run("document.querySelector('.side-group').open"), false);
+  await a.run("document.querySelector('.side-group summary').click()");
+  await a.click("Find a conversation");
+  await until(() => a.run("Boolean(document.querySelector('dialog[open] input[type=search]'))"), "conversation directory");
+  await a.run("Array.from(document.querySelectorAll('dialog[open] .search-results button')).find(row => row.textContent.includes('Employee B')).click()");
+  await renderedConversation(a, "Employee B");
+  await a.click("Home");
+  await renderedConversation(a, "general");
+  await until(() => a.run("document.querySelector('[aria-label=\"Send message\"]')?.disabled === true"), "empty composer disabled");
+  await a.call("Emulation.setDeviceMetricsOverride", { width: 800, height: 720, deviceScaleFactor: 1, mobile: false });
+  await a.run("document.querySelector('[aria-label=\"Toggle workspace navigation\"]').click()");
+  await until(() => a.run("document.querySelector('#workspace-sidebar').getBoundingClientRect().width > 0"), "narrow sidebar opens");
+  await choose(a);
+  await until(() => a.run("getComputedStyle(document.querySelector('#workspace-sidebar')).display === 'none'"), "narrow sidebar closes after selection");
+  await a.call("Emulation.clearDeviceMetricsOverride");
+  await a.run("document.querySelector('textarea').focus()");
+  await a.call("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers: 8, text: "\r" });
+  await a.call("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers: 8 });
+  assert.equal(await a.run("document.querySelector('textarea').value"), "\n");
   const messageA = "Hello from Employee A";
   const messageB = "Hello from Employee B";
   assert.equal(await b.shows(messageA), false, "use a fresh fixture database");
   assert.equal(await a.shows(messageB), false, "use a fresh fixture database");
-  await send(a,messageA);
+  await send(a, messageA, true);
   await until(() => b.shows(messageA), "B receives A without refreshing");
   await send(b,messageB);
   await until(() => a.shows(messageB), "A receives B without refreshing");
@@ -145,6 +220,25 @@ try {
     await until(async () => await account.shows(messageA) && await account.shows(messageB), "database history after reload");
   }
 
+  assert.equal(await a.run("Array.from(document.querySelectorAll('.message')).find(row=>row.innerText.includes('Hello from Employee B')).querySelector('strong').textContent"), "Employee B");
+  assert.equal(await a.run("Boolean(document.querySelector('.message time[datetime]'))"), true);
+  await takeScreenshot(a, "workspace-channel.png");
+  const missed = "Recovered after a temporary disconnect";
+  await until(() => b.run("window.workspaceTestSockets?.some(ws => ws.readyState === WebSocket.OPEN)"), "instrumented workspace socket");
+  await b.run("window.workspaceTestOffline=true; window.workspaceTestSockets.find(ws => ws.readyState === WebSocket.OPEN).close(1000)");
+  await until(() => b.shows("Realtime reconnecting"), "realtime transport reconnecting");
+  await send(a, missed);
+  await until(() => a.shows(missed), "message persisted during B disconnect");
+  assert.equal(await b.shows(missed), false);
+  await b.run("window.workspaceTestOffline=false");
+  await until(() => b.shows("Realtime connected"), "realtime transport recovered");
+  await until(() => b.shows(missed), "missed message recovered into the current timeline");
+  assert.equal(await b.run("Array.from(document.querySelectorAll('.message')).filter(row=>row.innerText.includes('Recovered after a temporary disconnect')).length"), 1);
+  assert.equal(await b.run("window.workspaceTestSockets.filter(ws=>ws.readyState===WebSocket.OPEN).length"), 1);
+  assert.deepEqual(await b.run("window.workspaceTestSockets.at(-1).commands.filter(cmd=>cmd.type==='conversation.subscribe').map(cmd=>cmd.conversation_id)"), [channel]);
+  console.log("Unified live navigation, keyboard sending, history, and one-socket reconnect passed.");
+  await takeScreenshot(a, "workspace-channel.png");
+
   if (edgeBinary) {
     const dm = "f0000000-0000-4000-8000-000000000005";
     const path = "/api/v1/conversations/" + dm + "/calls";
@@ -152,6 +246,12 @@ try {
     const action = (browser, label) => browser.run("document.querySelector('[aria-label=\"" + label + "\"]')?.click(); true");
     const pickDM = () => a.run("Array.from(document.querySelectorAll('.conversation-row')).find(row=>/Direct message|Employee B/.test(row.textContent))?.click(); true");
     await pickDM();
+    await renderedConversation(a, "Employee B");
+    await until(() => a.run("Boolean(document.querySelector('.composer textarea'))"), "DM composer");
+    await send(a, "Direct message from Employee A");
+    await until(() => a.shows("Direct message from Employee A"), "real DM message rendered");
+    assert.equal(await b.shows("Direct message from Employee A"), false, "DM stayed out of the active channel");
+    await takeScreenshot(a, "workspace-direct-message.png");
     await until(() => a.run("Boolean(document.querySelector('[aria-label=\"Start voice call\"]'))"), "DM controls");
     const invite = async (kind) => {
       const signals = b.callSignals();
@@ -187,12 +287,20 @@ try {
     await invite("voice");
     await b.click("Accept");
     await Promise.all([connected(a),connected(b),audio(a),audio(b)]);
+    assert.equal(await a.run("window.workspaceTestMediaSockets.filter(ws=>ws.readyState===WebSocket.OPEN).length"), 1);
+    assert.equal(await b.run("window.workspaceTestMediaSockets.filter(ws=>ws.readyState===WebSocket.OPEN).length"), 1);
     await action(a,"Mute microphone");
     await until(() => a.run("Boolean(document.querySelector('[aria-label=\"Unmute microphone\"]'))"),"microphone muted");
     await action(a,"Unmute microphone");
     await until(() => a.run("Boolean(document.querySelector('[aria-label=\"Mute microphone\"]'))"),"microphone restored");
     await a.click("Back to messages");
     await until(() => a.shows("Return to call"),"minimized call");
+    await choose(a);
+    await renderedConversation(a, "general");
+    assert.equal(await a.run("window.workspaceTestMediaSockets.filter(ws=>ws.readyState===WebSocket.OPEN).length"), 1);
+    assert.equal(await a.run("window.workspaceTestSockets.filter(ws=>ws.readyState===WebSocket.OPEN).length"), 1);
+    await pickDM();
+    await renderedConversation(a, "Employee B");
     await audio(a);
     await a.click("Return to call");
     await end();
@@ -300,6 +408,11 @@ try {
   await until(() => b.shows("individually provisioned access key"), "sign-out");
   assert.equal(await b.run("fetch('/api/v1/conversations/" + channel + "/messages').then(r=>r.status)"),401);
   assert.equal(await b.run("new Promise(resolve=>{const ws=new WebSocket(location.origin.replace('http:', 'ws:') + '/api/v1/ws'); ws.onopen=()=>{ws.close();resolve(false)}; ws.onerror=()=>resolve(true);})"),true);
+  await b.go("/workspace");
+  await until(() => b.shows("Sign in to SkillConnect"), "workspace remains gated after sign-out");
+  assert.equal(await b.run("document.querySelectorAll('.conversation-row').length"), 0);
+  await b.go("/");
+  await until(() => b.shows("Demo preview"), "root preview label");
   console.log("Two isolated Chromium sessions passed bidirectional live delivery, persisted history, nonmember read/write denial, and post-logout REST and socket denial.");
 } finally {
   a?.close();

@@ -14,7 +14,8 @@ import { ChatHeader, MessageList } from "./chat";
 import { CallSurface, useCalls } from "./direct-call";
 import { MessageComposer } from "./composer";
 import { Modal } from "./dialogs";
-import { WorkspaceSidebar } from "./navigation";
+import { NavigationRail, WorkspaceSidebar } from "./navigation";
+import { LiveWorkspaceBar } from "./live-workspace-bar";
 import { Avatar, BrandMark, IconButton } from "./ui";
 import { WorkspaceStatus } from "./workspace-status";
 
@@ -61,6 +62,8 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
   const [people, setPeople] = useState<Record<string, ReadonlyMap<string, Person>>>({});
   const [expired, setExpired] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [desktopCollapsed, setDesktopCollapsed] = useState(false);
+  const [dmNames, setDmNames] = useState<ReadonlyMap<string, Person>>(emptyPeople);
   const toggle = useRef<HTMLButtonElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
@@ -97,6 +100,27 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
     return () => controller.abort();
   }, [adapter, attempt, checkSession, expired]);
 
+  useEffect(() => {
+    if (items.status !== "ready" || expired) return;
+    const request = new AbortController();
+    const directMessages = items.value.filter(item => item.kind === "dm");
+    // The conversation list supplies peer IDs. Resolve display names through the
+    // existing authorized members endpoint without creating a socket subscription.
+    async function loadNames() {
+      for (const dm of directMessages) {
+        if (request.signal.aborted || dm.kind !== "dm") return;
+        try {
+          const peer = (await adapter.members(dm.id, request.signal)).find(member => member.id === dm.peer_id);
+          if (peer && !request.signal.aborted) setDmNames(current => new Map(current).set(peer.id, peer));
+        } catch (error) {
+          if (!request.signal.aborted) checkSession(error);
+        }
+      }
+    }
+    void loadNames();
+    return () => request.abort();
+  }, [adapter, checkSession, expired, items]);
+
   const callUnauthorized = useCallback(() => checkSession(new ApiError("http", 401)), [checkSession]);
   const calls = useCalls(realtimeEnabled && !expired, callUnauthorized);
   const refreshCalls = calls.refresh;
@@ -121,7 +145,7 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
   }
 
   if (expired) return <LiveGate loginRequired />;
-  const conversations = items.status === "ready" ? items.value.map((item) => displayConversation(item, people[item.id])) : [];
+  const conversations = items.status === "ready" ? items.value.map((item) => displayConversation(item, people[item.id]?.size ? people[item.id] : dmNames)) : [];
   const conversation = conversations.find(({ id }) => id === selected) ?? conversations[0];
 
   function closeNavigation() {
@@ -129,29 +153,36 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
     toggle.current?.focus();
   }
 
+  function toggleMobile() {
+    if (mobileOpen) closeNavigation();
+    else {
+      setMobileOpen(true);
+      requestAnimationFrame(() => closeButton.current?.focus());
+    }
+  }
+
+  function choose(id: string) {
+    setSelected(id);
+    setMobileOpen(false);
+    requestAnimationFrame(() => title.current?.focus({ preventScroll: true }));
+  }
+
+  function goHome() {
+    const home = conversations.find(item => !item.person && item.name === "general")
+      ?? conversations.find(item => !item.person) ?? conversations[0];
+    if (home) choose(home.id);
+  }
+
   return (
-    <div className={`workspace ${mobileOpen ? "mobile-navigation-open" : ""}`}>
-      <header className="topbar">
-        <div className="product">
-          <IconButton ref={toggle} icon="menu" className="mobile-menu" label="Toggle workspace navigation" aria-controls="workspace-sidebar" aria-expanded={mobileOpen} onClick={() => {
-            if (mobileOpen) closeNavigation();
-            else {
-              setMobileOpen(true);
-              requestAnimationFrame(() => closeButton.current?.focus());
-            }
-          }} />
-          <strong>SkillConnect</strong>
-        </div>
-        <p className="workspace-connection" role="status">Realtime {realtimeEnabled ? connectionLabels[connection].toLowerCase() : "disconnected · gateway pending"}</p>
-        {signOut && <button type="button" className="primary-button" onClick={signOut}>Sign out</button>}
-        {signOutError && <p role="alert">{signOutError}</p>}
-      </header>
-      <div className="rail"><span className="workspace-mark"><BrandMark /></span></div>
-      <WorkspaceSidebar conversations={conversations} activeId={conversation?.id ?? ""} choose={(id) => {
-        setSelected(id);
-        setMobileOpen(false);
-        if (mobileOpen) requestAnimationFrame(() => title.current?.focus({ preventScroll: true }));
-      }} mobileOpen={mobileOpen} closeMobile={closeNavigation} closeButtonRef={closeButton} />
+    <div className={'workspace live-workspace' + (mobileOpen ? " mobile-navigation-open" : "") + (desktopCollapsed ? " sidebar-collapsed" : "")}>
+      <LiveWorkspaceBar conversations={conversations} choose={choose} callId={calls.call?.id}
+        connection={{ label: realtimeEnabled ? "Realtime " + connectionLabels[connection].toLowerCase() : "Realtime unavailable",
+          active: realtimeEnabled && connection === "connected" }}
+        signOut={signOut} signOutError={signOutError}
+        navigation={{ expanded: mobileOpen, toggle: toggleMobile }} navigationButtonRef={toggle} />
+      <NavigationRail home={goHome} sidebar={{ expanded: !desktopCollapsed, toggle: () => setDesktopCollapsed(value => !value) }} />
+      <WorkspaceSidebar conversations={conversations} activeId={conversation?.id ?? ""} choose={choose} live ready={items.status === "ready"}
+        hidden={desktopCollapsed && !mobileOpen} mobileOpen={mobileOpen} closeMobile={closeNavigation} closeButtonRef={closeButton} />
       {conversation ? <LiveConversation key={conversation.id} conversation={conversation} adapter={adapter}
         title={title} people={people[conversation.id] ?? emptyPeople}
         rememberMembers={rememberMembers} checkSession={checkSession} pendingSend={pendingSends.get(conversation.id)}
@@ -190,6 +221,7 @@ function LiveConversation({ conversation, adapter, title, people, rememberMember
   const [attempt, setAttempt] = useState(0);
   const [draft, setDraft] = useState(() => pendingSend?.body ?? "");
   const [sending, setSending] = useState(false);
+  const [sentId, setSentId] = useState<string>();
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderError, setOlderError] = useState<{ error: unknown }>();
   const [sendError, setSendError] = useState<{ error: unknown }>();
@@ -317,7 +349,10 @@ function LiveConversation({ conversation, adapter, title, people, rememberMember
       if (signal.aborted) return;
       rememberSend(id);
       setDraft((current) => current === input.body ? "" : current);
-      if (message.conversation_id === id) setArrivals((current) => mergeMessages(current, [message]));
+      if (message.conversation_id === id) {
+        setSentId(message.id);
+        setArrivals((current) => mergeMessages(current, [message]));
+      }
       composer.current?.focus();
     } catch (error) {
       if (signal.aborted) return;
@@ -332,14 +367,14 @@ function LiveConversation({ conversation, adapter, title, people, rememberMember
 
   return (
     <main className="chat">
-      <ChatHeader conversation={conversation} titleRef={title} showMembers={() => setShowMembers(true)} callControls={conversation.person && calls.ready && <div className="call-actions">
+      <ChatHeader conversation={conversation} titleRef={title} showMembers={() => setShowMembers(true)} callControls={conversation.person && calls.ready && <div className="chat-call-controls" role="group" aria-label="Direct message calls">
         <IconButton icon="phone" label="Start voice call" onClick={() => calls.start(id,"voice")} />
         <IconButton icon="video" label="Start video call" onClick={() => calls.start(id,"video")} />
       </div>} />
       {history.status === "loading" && <WorkspaceStatus loading="Loading message history…" />}
       {history.status === "error" && <WorkspaceStatus error={history.error} retry={reload} />}
       {page && <>
-        <MessageList conversation={conversation} messages={messages} historyControl={<>
+        <MessageList conversation={conversation} messages={messages} live showBeginning={!page.next_cursor} sentId={sentId} historyControl={<>
           {recoveryNotice && <div className="workspace-state" role="status">
             <p>{recoveryNotice}</p>
             {!recoveryNotice.startsWith("Checking") && <button className="primary-button" type="button" onClick={reload}>Reload history</button>}
@@ -351,7 +386,7 @@ function LiveConversation({ conversation, adapter, title, people, rememberMember
         <div>
           {sendError && <WorkspaceStatus error={sendError.error} retry={mayRetrySend(sendError.error) && !sending && draft.trim()
             ? () => { void send(); } : undefined} />}
-          <MessageComposer conversation={conversation} draft={draft} change={setDraft} send={() => { void send(); }} busy={sending} inputRef={composer} />
+          <MessageComposer conversation={conversation} draft={draft} change={setDraft} send={() => { void send(); }} busy={sending} inputRef={composer} compact />
         </div>
       </>}
       {showMembers && <Modal title="Conversation members" close={() => setShowMembers(false)}>

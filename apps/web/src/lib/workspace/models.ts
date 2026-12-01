@@ -1,6 +1,6 @@
 export type Person = { id: string; name: string; initials: string; color: string; online?: boolean };
 export type Conversation = { id: string; name: string; description: string; person?: Person; private?: boolean };
-export type Message = { id: string; author: Person; text: string; time: string; attachments?: string[] };
+export type Message = { id: string; author: Person; text: string; time: string; createdAt?: string; attachments?: string[] };
 
 export const setupTasks = {
   channel: "Set up your first channel",

@@ -5,29 +5,36 @@ import { Avatar, BrandMark, IconButton } from "./ui";
 
 type OpenPanel = (panel: Panel) => void;
 
-export function NavigationRail({ profile, open, home }: { profile: Person; open: OpenPanel; home: () => void }) {
+export function NavigationRail({ profile, open, home, sidebar }: { profile?: Person; open?: OpenPanel; home: () => void; sidebar?: { expanded: boolean; toggle: () => void } }) {
   const links: { icon: IconName; label: string; action: () => void }[] = [
     { icon: "home", label: "Home", action: home },
-    { icon: "files", label: "Files", action: () => open("files") },
-    { icon: "grid", label: "Apps & Tools", action: () => open("apps") },
+    { icon: "files", label: "Files", action: () => open?.("files") },
+    { icon: "grid", label: "Apps & Tools", action: () => open?.("apps") },
   ];
   return (
     <nav className="rail" aria-label="Primary">
       <button type="button" className="workspace-mark" aria-label="Skillinabox workspace" onClick={home}><BrandMark /></button>
-      {links.map(({ icon, label, action }) => (
+      {links.filter(({ icon }) => icon === "home" || open).map(({ icon, label, action }) => (
         <button key={icon} type="button" className={`rail-link ${icon === "home" ? "rail-active" : ""}`} onClick={action}>
           <span className="rail-link-icon"><Icon name={icon} /></span><span className="rail-link-label">{label}</span>
         </button>
       ))}
-      <div className="rail-bottom">
+      {sidebar && <button type="button" className="rail-link rail-sidebar" aria-expanded={sidebar.expanded} aria-controls="workspace-sidebar" onClick={sidebar.toggle}>
+        <span className="rail-link-icon"><Icon name="menu" /></span><span className="rail-link-label">Sidebar</span>
+      </button>}
+      {open && profile && <div className="rail-bottom">
         <IconButton icon="plus" label="Add workspace" className="add-workspace" onClick={() => open("workspace")} />
         <button type="button" className="profile-button" onClick={() => open("profile")} aria-label="Profile settings"><Avatar person={profile} status /></button>
-      </div>
+      </div>}
     </nav>
   );
 }
 
-function Section({ title, icon, action, actionLabel, children }: { title: string; icon: IconName; action?: () => void; actionLabel?: string; children: React.ReactNode }) {
+function Section({ title, icon, action, actionLabel, children, collapsible }: { title: string; icon: IconName; action?: () => void; actionLabel?: string; collapsible?: boolean; children: React.ReactNode }) {
+  if (collapsible) return <details className="side-section side-group" open>
+    <summary><Icon name={icon} /><span>{title}</span><Icon name="chevron" className="side-group-chevron" /></summary>
+    {children}
+  </details>;
   return (
     <section className="side-section">
       <h2><Icon name={icon} /><span>{title}</span>{action && actionLabel && <IconButton icon="plus" label={actionLabel} onClick={action} />}</h2>
@@ -36,10 +43,10 @@ function Section({ title, icon, action, actionLabel, children }: { title: string
   );
 }
 
-function ConversationRow({ conversation, active, choose }: { conversation: Conversation; active: boolean; choose: (id: string) => void }) {
+function ConversationRow({ conversation, active, choose, presence }: { conversation: Conversation; active: boolean; presence: boolean; choose: (id: string) => void }) {
   return (
     <button type="button" className={`side-row conversation-row ${active ? "selected" : ""}`} aria-current={active ? "page" : undefined} onClick={() => choose(conversation.id)}>
-      {conversation.person ? <Avatar person={conversation.person} status /> : <Icon name={conversation.private ? "lock" : "hash"} />}
+      {conversation.person ? <Avatar person={conversation.person} status={presence} /> : <Icon name={conversation.private ? "lock" : "hash"} />}
       <span>{conversation.name}</span>
     </button>
   );
@@ -71,13 +78,15 @@ export function SetupChecklist({ done, open, focusComposer }: { done: Task[]; op
   );
 }
 
-export function WorkspaceSidebar({ conversations, activeId, choose, open, done, focusComposer, mobileOpen, closeMobile, closeButtonRef, homeId }: {
+export function WorkspaceSidebar({ conversations, activeId, choose, open, done, focusComposer, mobileOpen, closeMobile, closeButtonRef, homeId, live, hidden, ready }: {
   conversations: Conversation[]; activeId: string; choose: (id: string) => void; open?: OpenPanel; done?: Task[];
-  focusComposer?: () => void; mobileOpen: boolean; closeMobile: () => void; closeButtonRef: React.Ref<HTMLButtonElement>; homeId?: string;
+  focusComposer?: () => void; mobileOpen: boolean; closeMobile: () => void; closeButtonRef: React.Ref<HTMLButtonElement>; homeId?: string; live?: boolean; hidden?: boolean; ready?: boolean;
 }) {
-  const renderRow = (conversation: Conversation) => <ConversationRow key={conversation.id} conversation={conversation} active={conversation.id === activeId} choose={choose} />;
+  const channels = conversations.filter(conversation => !conversation.person);
+  const directMessages = conversations.filter(conversation => conversation.person);
+  const renderRow = (conversation: Conversation) => <ConversationRow key={conversation.id} conversation={conversation} active={conversation.id === activeId} choose={choose} presence={!live} />;
   return (
-    <aside className={`sidebar ${mobileOpen ? "sidebar-open" : ""}`} id="workspace-sidebar" aria-label="Workspace navigation" onKeyDown={(event) => {
+    <aside className={`sidebar ${mobileOpen ? "sidebar-open" : ""}`} id="workspace-sidebar" hidden={hidden} aria-label="Workspace navigation" onKeyDown={(event) => {
       if (mobileOpen && event.key === "Escape") closeMobile();
     }}>
       <div className="sidebar-header">
@@ -87,12 +96,14 @@ export function WorkspaceSidebar({ conversations, activeId, choose, open, done, 
         <IconButton ref={closeButtonRef} icon="close" label="Close navigation" className="mobile-close" onClick={closeMobile} />
       </div>
       <nav className="sidebar-scroll" aria-label={open ? "Channels, direct messages, and apps" : "Channels and direct messages"}>
-        <Section title="Channels" icon="hash" action={open && (() => open("channel"))} actionLabel="Create channel">
-          {conversations.filter((conversation) => !conversation.person).map(renderRow)}
+        <Section title="Channels" icon="hash" collapsible={live} action={open && (() => open("channel"))} actionLabel="Create channel">
+          {channels.map(renderRow)}
+          {live && ready && !channels.length && <p className="side-empty">No channels</p>}
           {open && <button type="button" className="side-row side-action" onClick={() => open("channel")}><Icon name="plus" />Add channel</button>}
         </Section>
-        <Section title="Direct messages" icon="users">
-          {conversations.filter((conversation) => conversation.person).map(renderRow)}
+        <Section title="Direct messages" icon="users" collapsible={live}>
+          {directMessages.map(renderRow)}
+          {live && ready && !directMessages.length && <p className="side-empty">No direct messages</p>}
           {open && <>
             <button type="button" className="side-row side-action" onClick={() => open("dm")}><Icon name="plus" />New direct message</button>
             <button type="button" className="side-row side-action" onClick={() => open("invite")}><Icon name="userPlus" />Invite people</button>
