@@ -1,6 +1,6 @@
 import type {
   ApiConversation, ApiErrorResponse, ApiMember, ApiMessage, ApiMessagePage,
-  ConversationRequest, HistoryQuery, SendMessageRequest,
+  ConversationRequest, HistoryQuery, SendMessageRequest, ApiMeeting, ChannelAction, ChannelSettings, MeetingKind, MeetingSnapshot,
 } from "./models.ts";
 
 export class ApiError extends Error {
@@ -28,7 +28,8 @@ function timestamp(value: unknown): value is string {
 function conversation(value: unknown): value is ApiConversation {
   if (!record(value) || typeof value.id !== "string" || typeof value.workspace_id !== "string" || !timestamp(value.created_at)) return false;
   if (value.kind === "dm") return typeof value.peer_id === "string";
-  return value.kind === "channel" && typeof value.name === "string" && (value.visibility === "public" || value.visibility === "private");
+  return value.kind === "channel" && typeof value.name === "string" &&
+    (value.description === undefined || typeof value.description === "string") && (value.visibility === "public" || value.visibility === "private");
 }
 
 function member(value: unknown): value is ApiMember {
@@ -51,12 +52,19 @@ function errorResponse(value: unknown): value is ApiErrorResponse {
 const base = "/api/v1/conversations";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+function meeting(value: unknown, channel: string): value is ApiMeeting {
+  return record(value) && typeof value.id === "string" && uuid.test(value.id) &&
+    value.conversation_id === channel.toLowerCase() && (value.kind === "voice" || value.kind === "video") &&
+    typeof value.created_by === "string" && typeof value.organizer === "string" &&
+    timestamp(value.created_at) && typeof value.can_end === "boolean";
+}
+
 export function createMessagingClient(fetcher: typeof fetch = fetch) {
-  async function request<T>(url: string, guard: (value: unknown) => value is T, signal?: AbortSignal, body?: object): Promise<T> {
+  async function request<T>(url: string, guard: (value: unknown) => value is T, signal?: AbortSignal, body?: object, method = body ? "POST" : "GET"): Promise<T> {
     let response: Response;
     try {
       response = await fetcher(url, {
-        method: body ? "POST" : "GET",
+        method,
         credentials: "same-origin",
         redirect: "error",
         cache: "no-store",
@@ -70,7 +78,7 @@ export function createMessagingClient(fetcher: typeof fetch = fetch) {
     }
     let value: unknown;
     try {
-      value = await response.json();
+      value = response.status === 204 ? undefined : await response.json();
     } catch (error) {
       if (signal?.aborted) throw error;
       if (response.ok) throw new ApiError("invalid_response");
@@ -94,10 +102,42 @@ export function createMessagingClient(fetcher: typeof fetch = fetch) {
     },
     createConversation(input: ConversationRequest, signal?: AbortSignal) {
       const body = input.kind === "channel"
-        ? { workspace_id: input.workspace_id, kind: input.kind, name: input.name, visibility: input.visibility }
+        ? { workspace_id: input.workspace_id, kind: input.kind, name: input.name, visibility: input.visibility, description: input.description }
         : { workspace_id: input.workspace_id, kind: input.kind, peer_id: input.peer_id };
       return request(base, (item): item is ApiConversation =>
         conversation(item) && item.workspace_id === input.workspace_id.toLowerCase() && item.kind === input.kind, signal, body);
+    },
+    async discoverChannels(workspaceId: string, signal?: AbortSignal) {
+      const query = new URLSearchParams({ workspace_id: workspaceId });
+      const result = await request("/api/v1/channels/discover?" + query, (value): value is { channels: ApiConversation[] } =>
+        record(value) && arrayOf(value.channels, (item): item is ApiConversation =>
+          conversation(item) && item.kind === "channel" && item.visibility === "public" && item.workspace_id === workspaceId), signal);
+      return result.channels;
+    },
+    channelSettings(id: string, signal?: AbortSignal) {
+      return request(detail(id) + "/channel-settings", (value): value is ChannelSettings => record(value) &&
+        typeof value.can_manage === "boolean" && typeof value.can_leave === "boolean" &&
+        (value.creator_id === undefined || typeof value.creator_id === "string") && arrayOf(value.employees, member), signal);
+    },
+    changeChannel(id: string, action: ChannelAction, employee?: string, signal?: AbortSignal) {
+      return request(detail(id) + "/channel-membership/" + action, (value): value is undefined => value === undefined,
+        signal, employee ? { employee_id: employee } : undefined, "POST");
+    },
+    activeMeeting(id: string, signal?: AbortSignal) {
+      return request(detail(id) + "/meetings/active", (value): value is MeetingSnapshot => record(value) &&
+        typeof value.available === "boolean" && (value.meeting === null || meeting(value.meeting, id)), signal);
+    },
+    startMeeting(id: string, kind: MeetingKind) {
+      return request(detail(id) + "/meetings", (value): value is ApiMeeting => meeting(value, id), undefined, { kind });
+    },
+    meetingToken<T>(id: string, guard: (value: unknown) => value is T, signal: AbortSignal) {
+      if (!uuid.test(id)) throw new ApiError("invalid_request");
+      return request("/api/v1/meetings/" + id + "/token", guard, signal, undefined, "POST");
+    },
+    endMeeting(id: string) {
+      if (!uuid.test(id)) throw new ApiError("invalid_request");
+      return request("/api/v1/meetings/" + id + "/end", (value): value is { room_closed: boolean } =>
+        record(value) && typeof value.room_closed === "boolean", undefined, undefined, "POST");
     },
     async listMembers(id: string, signal?: AbortSignal) {
       const result = await request(`${detail(id)}/members`, (value): value is { members: ApiMember[] } =>

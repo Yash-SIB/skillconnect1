@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { RoomAudioRenderer, RoomContext, StartAudio, useConnectionState, useLocalParticipant, useParticipants,
+import { RoomAudioRenderer, StartAudio, useConnectionState, useLocalParticipant, useParticipants,
   useTracks, VideoTrack } from "@livekit/components-react";
-import { ConnectionState, Room, Track } from "livekit-client";
+import { ConnectionState, Track, type Room } from "livekit-client";
 import { Modal } from "./dialogs";
 import { IconButton } from "./ui";
+import { CallRoom, isRoomConnection, type MediaJoinStatus, type RoomConnection } from "./call-room";
 import { useCallInput } from "./use-call-input";
 import "@livekit/components-styles";
 
@@ -89,7 +90,7 @@ function Face({ name }: { name: string }) {
   return <span className="call-avatar" aria-hidden="true">{name.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join("").toUpperCase()}</span>;
 }
 
-function CallMedia({ call, end, room, join, startCamera }: { call: Call; end: () => void; room: Room; startCamera: boolean; join: "joining" | "joined" | "failed" }) {
+function CallMedia({ call, end, room, join, startCamera }: { call: Call; end: () => void; room: Room; startCamera: boolean; join: MediaJoinStatus }) {
   const connection = useConnectionState();
   const participants = useParticipants();
   const cameras = useTracks([Track.Source.Camera]);
@@ -147,7 +148,7 @@ function CallMedia({ call, end, room, join, startCamera }: { call: Call; end: ()
 }
 
 function Media({ call, tab, end, startCamera }: { call: Call; tab: string; end: () => void; startCamera: boolean }) {
-  const [connection, setConnection] = useState<{ token: string; url: string }>();
+  const [connection, setConnection] = useState<RoomConnection>();
   const [error, setError] = useState("");
   useEffect(() => {
     const controller = new AbortController();
@@ -155,52 +156,25 @@ function Media({ call, tab, end, startCamera }: { call: Call; tab: string; end: 
       .then(async response => {
         if (!response.ok) throw new Error();
         const value = await response.json();
-        const url = new URL(value.url);
-        if (url.protocol !== "ws:" || url.hostname !== "127.0.0.1" || !url.port ||
-            url.username || url.password || url.pathname !== "/" || url.search || url.hash ||
-            typeof value.token !== "string" || !value.token) throw new Error();
+        if (!isRoomConnection(value)) throw new Error();
         if (!controller.signal.aborted) setConnection(value);
       }).catch(() => { if (!controller.signal.aborted) setError("Unable to request access to the call."); });
     return () => controller.abort();
   }, [call.id, tab]);
   if (!connection) return <><p role="status">{error || "Connecting…"}</p><button onClick={end}>End call</button></>;
-  return <ConnectedMedia call={call} connection={connection} end={end} startCamera={startCamera} />;
+  return <CallRoom connection={connection}>{(room, join) =>
+    <CallMedia call={call} room={room} end={end} join={join} startCamera={startCamera} />}</CallRoom>;
 }
-
-function ConnectedMedia({ call, connection, end, startCamera }: { call: Call; connection: { token: string; url: string }; end: () => void; startCamera: boolean }) {
-  const [room] = useState(() => new Room());
-  const [join, setJoin] = useState<"joining" | "joined" | "failed">("joining");
-
-  useEffect(() => {
-    let active = true;
-    // Room connection and local device acquisition have independent lifecycles.
-    room.connect(connection.url, connection.token).then(() => {
-      if (active) setJoin("joined");
-    }).catch(() => {
-      if (active) setJoin("failed");
-    });
-    return () => {
-      active = false;
-      for (const publication of room.localParticipant.trackPublications.values()) publication.track?.stop();
-      void room.disconnect(true).catch(() => { /* Capture has already stopped. */ });
-    };
-  }, [connection, room]);
-
-  return <RoomContext.Provider value={room}>
-    <CallMedia call={call} room={room} end={end} join={join} startCamera={startCamera} />
-  </RoomContext.Provider>;
-}
-
 
 const statusLabels = { ended: "Call ended", missed: "Missed call", declined: "Call declined", cancelled: "Call cancelled" };
 
-export function CallSurface({ calls }: { calls: ReturnType<typeof useCalls> }) {
+export function CallSurface({ calls, mediaBusy = false }: { calls: ReturnType<typeof useCalls>; mediaBusy?: boolean }) {
   const { call } = calls;
   if (!call) return calls.error ? <p className="call-toast" role="alert">{calls.error}</p> : null;
-  return <CallView key={call.id} call={call} calls={calls} />;
+  return <CallView key={call.id} call={call} calls={calls} mediaBusy={mediaBusy} />;
 }
 
-function CallView({ call, calls }: { call: Call; calls: ReturnType<typeof useCalls> }) {
+function CallView({ call, calls, mediaBusy }: { call: Call; calls: ReturnType<typeof useCalls>; mediaBusy: boolean }) {
   const [minimized, setMinimized] = useState(false);
   const [startCamera, setStartCamera] = useState(true);
   if (call.status !== "ringing" && call.status !== "accepted") {
@@ -215,7 +189,8 @@ function CallView({ call, calls }: { call: Call; calls: ReturnType<typeof useCal
     <div className="call-incoming">
       <Face name={call.peer} /><h3>{call.peer}</h3><p>Ringing</p>
       {cameraChoice}
-      <div className="call-actions"><button type="button" className="primary-button" onClick={() => calls.action("accept")}>Accept</button>
+      {mediaBusy && <p>Leave your channel meeting to accept this call.</p>}
+      <div className="call-actions"><button type="button" className="primary-button" disabled={mediaBusy} onClick={() => calls.action("accept")}>Accept</button>
         <button type="button" onClick={() => calls.action("decline")}>Decline</button></div>
       {calls.error && <p role="alert">{calls.error}</p>}
     </div>
@@ -226,6 +201,7 @@ function CallView({ call, calls }: { call: Call; calls: ReturnType<typeof useCal
     <button onClick={() => calls.action(call.status === "ringing" ? "cancel" : "end")}>{call.status === "ringing" ? "Cancel call" : "End call"}</button>
     {calls.error && <p role="alert">{calls.error}</p>}
   </aside>;
+  if (mediaBusy) return <aside className="call-toast"><span>Direct call accepted</span><button onClick={() => calls.action("end")}>End call</button></aside>;
   return <>
     {minimized && <aside className="call-toast"><span>{call.peer} · {type} call</span>
       <button onClick={() => setMinimized(false)}>Return to call</button>

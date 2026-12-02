@@ -78,18 +78,22 @@ func run() error {
 
 	router := httpapi.NewRouter(health, messaging, verifier, socket)
 	var handler http.Handler = router
+	channels := httpapi.Channels{Store: repository.Messaging{Pool: pool}, NotifyChannel: hub.NotifyChannel, NotifyMeeting: hub.NotifyMeeting}
 	if gateway != nil {
 		callTokens, err := calls.FromEnvironment(repository.Messaging{Pool: pool})
 		if err != nil {
 			return err
 		}
 		if callTokens != nil {
+			channels.Media = callTokens
+			go channels.Sweep(ctx)
 			invites := calls.Invitations{Pool: pool, Media: callTokens, Notify: hub.NotifyCall}
 			invites.Register(router, verifier)
 			go invites.Sweep(ctx)
 		}
 		handler = gateway.Handler(handler)
 	}
+	channels.Register(router, verifier)
 	server := &http.Server{
 		Addr:              addr,
 		Handler:           handler,

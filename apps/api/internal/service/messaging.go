@@ -29,6 +29,7 @@ type Conversation struct {
 	Name        string    `json:"name,omitempty"`
 	Visibility  string    `json:"visibility,omitempty"`
 	PeerID      string    `json:"peer_id,omitempty"`
+	Description string    `json:"description,omitempty"`
 	CreatedAt   time.Time `json:"created_at"`
 }
 
@@ -38,6 +39,7 @@ type ConversationInput struct {
 	Name        string `json:"name,omitempty"`
 	Visibility  string `json:"visibility,omitempty"`
 	PeerID      string `json:"peer_id,omitempty"`
+	Description string `json:"description,omitempty"`
 }
 
 type Member struct {
@@ -112,6 +114,11 @@ func validateConversation(employeeID string, input *ConversationInput) error {
 
 	switch input.Kind {
 	case "channel":
+		input.Name = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(input.Name), "#"))
+		input.Description = strings.TrimSpace(input.Description)
+		if !utf8.ValidString(input.Description) || strings.ContainsRune(input.Description, 0) || utf8.RuneCountInString(input.Description) > 500 {
+			return InputError("description must contain at most 500 characters")
+		}
 		if len(input.Name) > 64 || !channelName.MatchString(input.Name) {
 			return InputError("name must contain up to 64 lowercase letters, digits, or single hyphens between words")
 		}
@@ -122,7 +129,7 @@ func validateConversation(employeeID string, input *ConversationInput) error {
 			return InputError("peer_id is only valid for a direct message")
 		}
 	case "dm":
-		if input.Name != "" || input.Visibility != "" {
+		if input.Name != "" || input.Visibility != "" || input.Description != "" {
 			return InputError("name and visibility are only valid for channels")
 		}
 		if !idPattern.MatchString(input.PeerID) || strings.EqualFold(input.PeerID, employeeID) {

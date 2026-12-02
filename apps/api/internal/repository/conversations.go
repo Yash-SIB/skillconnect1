@@ -17,7 +17,7 @@ type Messaging struct {
 const conversationColumns = `c.id::text, c.workspace_id::text, c.kind,
 	COALESCE(c.channel_name, ''), COALESCE(c.channel_visibility, ''),
 	COALESCE(CASE WHEN c.dm_user_low = $1 THEN c.dm_user_high ELSE c.dm_user_low END::text, ''),
-	c.created_at`
+	c.channel_description, c.created_at`
 
 func (r Messaging) ListConversations(ctx context.Context, employeeID, workspaceID string) ([]service.Conversation, error) {
 	var result []service.Conversation
@@ -70,10 +70,10 @@ func (r Messaging) CreateConversation(ctx context.Context, employeeID string, in
 func insertChannel(ctx context.Context, tx pgx.Tx, employeeID string, input service.ConversationInput) (string, error) {
 	var id string
 	err := tx.QueryRow(ctx, `
-		INSERT INTO conversations (workspace_id, kind, channel_name, channel_visibility)
-		VALUES ($1, 'channel', $2, $3)
+		INSERT INTO conversations (workspace_id, kind, channel_name, channel_visibility, channel_description, channel_creator)
+		VALUES ($1, 'channel', $2, $3,$4,$5)
 		ON CONFLICT (workspace_id, channel_name) WHERE kind = 'channel' DO NOTHING
-		RETURNING id::text`, input.WorkspaceID, input.Name, input.Visibility).Scan(&id)
+		RETURNING id::text`, input.WorkspaceID, input.Name, input.Visibility, input.Description, employeeID).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", service.ErrConflict
 	}

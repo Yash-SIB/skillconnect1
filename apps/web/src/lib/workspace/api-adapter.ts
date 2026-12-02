@@ -2,7 +2,7 @@ import { createMessagingClient } from "../api/client.ts";
 import type { ApiConversation, ApiMember, ApiMessage, ChannelVisibility, HistoryQuery, SendMessageRequest } from "../api/models.ts";
 import type { Conversation, Message, Person } from "./models.ts";
 
-type CreateConversation = { kind: "channel"; name: string; visibility: ChannelVisibility } | { kind: "dm"; peer_id: string };
+type CreateConversation = { kind: "channel"; name: string; visibility: ChannelVisibility; description?: string } | { kind: "dm"; peer_id: string };
 
 export function displayMember(member: ApiMember): Person {
   const initials = member.display_name.trim().split(/\s+/).slice(0, 2).map((word) => Array.from(word)[0]).join("").toUpperCase();
@@ -15,7 +15,7 @@ function unknownPerson(id: string, name: string): Person {
 
 export function displayConversation(item: ApiConversation, members?: ReadonlyMap<string, Person>): Conversation {
   if (item.kind === "channel") {
-    return { id: item.id, name: item.name, description: "", private: item.visibility === "private" };
+    return { id: item.id, name: item.name, description: item.description ?? "", private: item.visibility === "private" };
   }
   const person = members?.get(item.peer_id) ?? unknownPerson(item.peer_id, "Direct message");
   return { id: item.id, name: person.name, description: "", person };
@@ -35,6 +35,13 @@ export function createApiWorkspace(workspaceId: string, client = createMessaging
   return {
     conversations: (signal?: AbortSignal) => client.listConversations(workspaceId, signal),
     createConversation: (input: CreateConversation, signal?: AbortSignal) => client.createConversation({ ...input, workspace_id: workspaceId }, signal),
+    discoverChannels: (signal?: AbortSignal) => client.discoverChannels(workspaceId, signal),
+    channelSettings: client.channelSettings,
+    changeChannel: client.changeChannel,
+    activeMeeting: client.activeMeeting,
+    startMeeting: client.startMeeting,
+    meetingToken: client.meetingToken,
+    endMeeting: client.endMeeting,
     async members(id: string, signal?: AbortSignal) {
       return (await client.listMembers(id, signal)).map(displayMember);
     },

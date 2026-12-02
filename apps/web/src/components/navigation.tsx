@@ -43,11 +43,12 @@ function Section({ title, icon, action, actionLabel, children, collapsible }: { 
   );
 }
 
-function ConversationRow({ conversation, active, choose, presence }: { conversation: Conversation; active: boolean; presence: boolean; choose: (id: string) => void }) {
+function ConversationRow({ conversation, active, choose, presence, meeting }: { conversation: Conversation; active: boolean; presence: boolean; meeting?: boolean; choose: (id: string) => void }) {
   return (
     <button type="button" className={`side-row conversation-row ${active ? "selected" : ""}`} aria-current={active ? "page" : undefined} onClick={() => choose(conversation.id)}>
       {conversation.person ? <Avatar person={conversation.person} status={presence} /> : <Icon name={conversation.private ? "lock" : "hash"} />}
       <span>{conversation.name}</span>
+      {meeting && <span className="sidebar-meeting" title="Meeting in progress"><Icon name="video" /><span className="sr-only">Meeting in progress</span></span>}
     </button>
   );
 }
@@ -78,13 +79,14 @@ export function SetupChecklist({ done, open, focusComposer }: { done: Task[]; op
   );
 }
 
-export function WorkspaceSidebar({ conversations, activeId, choose, open, done, focusComposer, mobileOpen, closeMobile, closeButtonRef, homeId, live, hidden, ready }: {
+export function WorkspaceSidebar({ conversations, activeId, choose, open, done, focusComposer, mobileOpen, closeMobile, closeButtonRef, homeId, live, hidden, ready, channelActions }: {
   conversations: Conversation[]; activeId: string; choose: (id: string) => void; open?: OpenPanel; done?: Task[];
   focusComposer?: () => void; mobileOpen: boolean; closeMobile: () => void; closeButtonRef: React.Ref<HTMLButtonElement>; homeId?: string; live?: boolean; hidden?: boolean; ready?: boolean;
+  channelActions?: { create: () => void; browse: () => void; inProgress: string[] };
 }) {
   const channels = conversations.filter(conversation => !conversation.person);
   const directMessages = conversations.filter(conversation => conversation.person);
-  const renderRow = (conversation: Conversation) => <ConversationRow key={conversation.id} conversation={conversation} active={conversation.id === activeId} choose={choose} presence={!live} />;
+  const renderRow = (conversation: Conversation) => <ConversationRow key={conversation.id} conversation={conversation} active={conversation.id === activeId} choose={choose} presence={!live} meeting={channelActions?.inProgress.includes(conversation.id)} />;
   return (
     <aside className={`sidebar ${mobileOpen ? "sidebar-open" : ""}`} id="workspace-sidebar" hidden={hidden} aria-label="Workspace navigation" onKeyDown={(event) => {
       if (mobileOpen && event.key === "Escape") closeMobile();
@@ -99,6 +101,10 @@ export function WorkspaceSidebar({ conversations, activeId, choose, open, done, 
         <Section title="Channels" icon="hash" collapsible={live} action={open && (() => open("channel"))} actionLabel="Create channel">
           {channels.map(renderRow)}
           {live && ready && !channels.length && <p className="side-empty">No channels</p>}
+          {channelActions && <>
+            <button type="button" className="side-row side-action" onClick={channelActions.create}><Icon name="plus" />Create channel</button>
+            <button type="button" className="side-row side-action" onClick={channelActions.browse}><Icon name="search" />Browse public channels</button>
+          </>}
           {open && <button type="button" className="side-row side-action" onClick={() => open("channel")}><Icon name="plus" />Add channel</button>}
         </Section>
         <Section title="Direct messages" icon="users" collapsible={live}>

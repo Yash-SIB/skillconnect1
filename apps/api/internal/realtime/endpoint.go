@@ -194,6 +194,14 @@ func (e *Endpoint) writeLoop(c *client, conn *websocket.Conn, session auth.Sessi
 			if next.private && !e.authorize(c, session, nil) {
 				return
 			}
+			if next.authorizedRoom != nil {
+				ctx, cancel := context.WithTimeout(c.ctx, checkTimeout)
+				workspace, err := e.authorizer.ActiveConversationWorkspace(ctx, c.employeeID, next.authorizedRoom.conversationID)
+				cancel()
+				if err != nil || workspace != next.authorizedRoom.workspaceID {
+					continue
+				}
+			}
 			if next.sub != nil {
 				if !e.hub.active(c, next.sub) {
 					continue

@@ -52,10 +52,10 @@ test("authenticated adapter lists conversations and maps only data returned by t
 test("create sends the documented channel and DM bodies without a supplied identity", async () => {
   const { calls, client } = mockHttp(Response.json(channel, { status: 201 }), Response.json(dm));
   const api = createApiWorkspace(workspaceId, client);
-  await api.createConversation({ kind: "channel", name: "engineering", visibility: "private", description: "discarded field" });
+  await api.createConversation({ kind: "channel", name: "engineering", visibility: "private", description: "Delivery planning", sender_id: "discarded" });
   await api.createConversation({ kind: "dm", peer_id: employeeId, sender_id: "discarded field" });
   assert.deepEqual(calls.map(({ options }) => JSON.parse(options.body)), [
-    { workspace_id: workspaceId, kind: "channel", name: "engineering", visibility: "private" },
+    { workspace_id: workspaceId, kind: "channel", name: "engineering", visibility: "private", description: "Delivery planning" },
     { workspace_id: workspaceId, kind: "dm", peer_id: employeeId },
   ]);
 });
