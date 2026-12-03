@@ -4,11 +4,12 @@ import { Icon, type IconName } from "./icon";
 import { MessageContent } from "./message-content";
 import { Avatar, IconButton } from "./ui";
 
-export function ChatHeader({ conversation, favorite = false, toggleFavorite, open, search, showMembers, titleRef, callControls }: {
+export function ChatHeader({ conversation, favorite = false, toggleFavorite, open, search, showMembers, titleRef, callControls, memberCount }: {
   conversation: Conversation; favorite?: boolean; toggleFavorite?: () => void; open?: (panel: Panel) => void; search?: () => void;
   showMembers?: () => void;
   titleRef: React.Ref<HTMLHeadingElement>;
   callControls?: React.ReactNode;
+  memberCount?: number;
 }) {
   return (
     <header className="chat-header">
@@ -17,6 +18,7 @@ export function ChatHeader({ conversation, favorite = false, toggleFavorite, ope
         {toggleFavorite && <IconButton icon="star" label="Favorite conversation" aria-pressed={favorite} className={favorite ? "favorite" : ""} onClick={toggleFavorite} />}
         <div className="chat-actions">
           {callControls}
+          {memberCount !== undefined && <span className="channel-member-count">{memberCount} {memberCount === 1 ? "member" : "members"}</span>}
           {showMembers && <IconButton icon="users" label="Conversation members" onClick={showMembers} />}
           {open && <>
             <IconButton icon="users" label="Conversation details" onClick={() => open("details")} />
@@ -43,7 +45,7 @@ function ChannelWelcome({ conversation, empty, open }: { conversation: Conversat
       <div className="welcome-banner">
         <div className="welcome-copy">
           <h2 id="welcome-title">Welcome to <span>{conversationLabel(conversation)}</span></h2>
-          <p>{open ? conversation.description : conversation.private ? "Private channel for members of this conversation." : "Channel for sharing updates and having conversations."}</p>
+          <p>{conversation.description || (!open && (conversation.private ? "Private channel for members of this conversation." : "Channel for sharing updates and having conversations."))}</p>
           {empty && <p className="welcome-prompt">Send the first message to start the conversation.</p>}
         </div>
         <div className="welcome-art" aria-hidden="true">

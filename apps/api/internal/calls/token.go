@@ -80,14 +80,28 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) issue(w http.ResponseWriter, employee, name, room string) {
+	h.issueRoom(w, employee, name, room, 2, true)
+}
+
+const meetingCapacity = 24
+
+func (h *Handler) IssueMeeting(w http.ResponseWriter, employee, name, id string, camera bool) {
+	h.issueRoom(w, employee, name, "skillconnect-meeting-"+id, meetingCapacity, camera)
+}
+
+func (h *Handler) issueRoom(w http.ResponseWriter, employee, name, room string, capacity int, camera bool) {
+	sources := []string{"microphone"}
+	if camera {
+		sources = append(sources, "camera")
+	}
 	now := h.now().UTC()
 	claims := jwt.MapClaims{
 		"iss": h.key, "sub": employee, "name": name, "nbf": now.Unix(), "exp": now.Add(lifetime).Unix(),
 		"video": map[string]any{
 			"roomJoin": true, "room": room, "canPublish": true, "canSubscribe": true,
-			"canPublishData": false, "canUpdateOwnMetadata": false, "canPublishSources": []string{"microphone", "camera"},
+			"canPublishData": false, "canUpdateOwnMetadata": false, "canPublishSources": sources,
 		},
-		"roomConfig": map[string]int{"maxParticipants": 2},
+		"roomConfig": map[string]int{"maxParticipants": capacity},
 	}
 	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(h.secret)
 	if err != nil {
@@ -98,12 +112,23 @@ func (h *Handler) issue(w http.ResponseWriter, employee, name, room string) {
 }
 
 func (h *Handler) roomCommand(ctx context.Context, action, id string) error {
+	return h.manageRoom(ctx, action, "skillconnect-call-"+id, 2)
+}
+
+func (h *Handler) PrepareMeeting(ctx context.Context, id string) error {
+	return h.manageRoom(ctx, "CreateRoom", "skillconnect-meeting-"+id, meetingCapacity)
+}
+
+func (h *Handler) CloseMeeting(ctx context.Context, id string) error {
+	return h.manageRoom(ctx, "DeleteRoom", "skillconnect-meeting-"+id, meetingCapacity)
+}
+
+func (h *Handler) manageRoom(ctx context.Context, action, room string, capacity int) error {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	room := "skillconnect-call-" + id
 	args := map[string]any{"room": room}
 	if action == "CreateRoom" {
-		args = map[string]any{"name": room, "maxParticipants": 2, "emptyTimeout": 90, "departureTimeout": 30}
+		args = map[string]any{"name": room, "maxParticipants": capacity, "emptyTimeout": 90, "departureTimeout": 30}
 	}
 	raw, err := json.Marshal(args)
 	if err != nil {

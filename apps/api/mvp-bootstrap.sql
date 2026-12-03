@@ -21,7 +21,8 @@ END $$;
 
 INSERT INTO users (id, email, display_name) VALUES
  ('f0000000-0000-4000-8000-000000000002', 'employee-a@example.test', 'Employee A'),
- ('f0000000-0000-4000-8000-000000000003', 'employee-b@example.test', 'Employee B')
+ ('f0000000-0000-4000-8000-000000000003', 'employee-b@example.test', 'Employee B'),
+ ('f0000000-0000-4000-8000-000000000006', 'employee-c@example.test', 'Employee C')
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO workspaces (id, slug, name) VALUES
@@ -32,8 +33,9 @@ DO $$
 BEGIN
     IF (SELECT count(*) FROM users WHERE
         (id, email) IN (('f0000000-0000-4000-8000-000000000002'::uuid, 'employee-a@example.test'),
-                        ('f0000000-0000-4000-8000-000000000003'::uuid, 'employee-b@example.test'))
-         AND oidc_subject IS NULL) <> 2 OR
+                        ('f0000000-0000-4000-8000-000000000003'::uuid, 'employee-b@example.test'),
+                        ('f0000000-0000-4000-8000-000000000006'::uuid, 'employee-c@example.test'))
+         AND oidc_subject IS NULL) <> 3 OR
        NOT EXISTS (SELECT 1 FROM workspaces WHERE id='f0000000-0000-4000-8000-000000000001' AND slug='mvp-fixture') THEN
         RAISE EXCEPTION 'Fixture collides with existing records';
     END IF;
@@ -41,7 +43,7 @@ END $$;
 
 INSERT INTO workspace_members (workspace_id, user_id)
 SELECT 'f0000000-0000-4000-8000-000000000001', id FROM users
-WHERE id IN ('f0000000-0000-4000-8000-000000000002','f0000000-0000-4000-8000-000000000003')
+WHERE id IN ('f0000000-0000-4000-8000-000000000002','f0000000-0000-4000-8000-000000000003','f0000000-0000-4000-8000-000000000006')
 ON CONFLICT DO NOTHING;
 
 INSERT INTO conversations (id,workspace_id,kind,channel_name,channel_visibility,dm_user_low,dm_user_high) VALUES

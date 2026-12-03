@@ -13,6 +13,8 @@ const employeeB = "f0000000-0000-4000-8000-000000000003";
 const keys = [process.env.MVP_TEST_EMPLOYEE_A_KEY, process.env.MVP_TEST_EMPLOYEE_B_KEY];
 const binary = process.env.MVP_TEST_CHROME;
 const edgeBinary = process.env.MVP_TEST_EDGE;
+const thirdKey = process.env.MVP_TEST_EMPLOYEE_C_KEY;
+if (thirdKey) assert.match(thirdKey, /^[A-Za-z0-9_-]{43}$/);
 const db = new URL(process.env.TEST_DATABASE_URL ?? "invalid:");
 assert.ok(binary && keys.every((key) => /^[A-Za-z0-9_-]{43}$/.test(key)));
 assert.equal(db.hostname, "127.0.0.1");
@@ -44,9 +46,12 @@ async function browser(executable) {
   let next = 0;
   const pending = new Map();
   let callSignals = 0;
+  let meetingSignals = 0;
   socket.onmessage = ({ data }) => {
     const response = JSON.parse(data);
     pending.get(response.id)?.(response);
+    if (response.method === "Network.webSocketFrameReceived" &&
+        response.params.response.payloadData.includes('"type":"meeting.changed"')) meetingSignals++;
     if (response.method === "Network.webSocketFrameReceived" &&
         response.params.response.payloadData.trim() === JSON.stringify({ version: 1, type: "call.changed" })) callSignals++;
   };
@@ -94,7 +99,7 @@ async function browser(executable) {
       }
     };
   }).toString() + ")()", runImmediately: true });
-  return { run, go, shows, click, call, callSignals: () => callSignals, close: () => socket.close() };
+  return { run, go, shows, click, call, callSignals: () => callSignals, meetingSignals: () => meetingSignals, close: () => socket.close() };
 }
 
 async function choose(browser) {
@@ -116,7 +121,7 @@ async function choose(browser) {
     throw new Error("Channel navigation did not load. Browser displayed " + JSON.stringify(detail), { cause: error });
   }
 }
-async function login(browser, account, key, retry = true) {
+async function login(browser, account, key, retry = true, selectGeneral = true) {
   await browser.go("/login");
   await until(() => browser.run("Boolean(document.querySelector('input[name=account]'))"), "login form");
   // Wait for React to hydrate before submitting the actual form.
@@ -128,12 +133,12 @@ async function login(browser, account, key, retry = true) {
   } catch (error) {
     const view = await browser.run("({ page: location.pathname, text: document.body?.innerText.slice(0, 260), sockets: window.workspaceTestSockets?.length })");
     if (retry && view.page === "/workspace" && view.text.includes("A current employee session is required.")) {
-      await login(browser, account, key, false);
+      await login(browser, account, key, false, selectGeneral);
       return;
     }
     throw new Error(account + " could not connect: " + JSON.stringify(view), { cause: error });
   }
-  await choose(browser);
+  if (selectGeneral) await choose(browser);
 }
 async function send(browser, body, enter = false) {
   await browser.run("(() => { const field = document.querySelector('textarea'); const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; setter.call(field," +
@@ -163,7 +168,7 @@ function membership(value) {
   assert.equal(run.status, 0, "fixture membership change");
 }
 
-let a, b;
+let a, b, c;
 try {
   const forged = await fetch(origin + "/api/v1/conversations/" + channel + "/messages", {
     headers: { Authorization: "Bearer caller-selected-identity" },
@@ -398,6 +403,100 @@ try {
     await choose(a);
   }
 
+  if (thirdKey) {
+    c = await browser(binary);
+    await login(c, "employee-c", thirdKey, true, false);
+    await a.click("Create channel");
+    await until(() => a.run("Boolean(document.querySelector('dialog[open] input[name=name]'))"), "real channel creation dialog");
+    await a.run("document.querySelector('dialog[open] input[name=name]').value = '#Engineering'; document.querySelector('dialog[open] textarea').value = 'Engineering coordination'; document.querySelector('dialog[open] form').requestSubmit()");
+    await until(() => a.run("document.querySelector('.chat-title h1')?.textContent === 'engineering'"), "created engineering selected");
+    await until(() => a.shows("Engineering coordination"), "saved channel description");
+    await a.run("document.querySelector('[aria-label=\"Conversation members\"]').click()");
+    for (const name of ["Employee B", "Employee C"]) {
+      await until(() => a.run("Array.from(document.querySelectorAll('dialog[open] select option')).some(option=>option.textContent===" + JSON.stringify(name) + ")"), "eligible member " + name);
+      await a.run("(" + (name => {
+        const select = document.querySelector("dialog[open] select");
+        select.value = Array.from(select.options).find(option => option.textContent === name).value;
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      }).toString() + ")(" + JSON.stringify(name) + ")");
+      await until(() => a.run("Array.from(document.querySelectorAll('dialog[open] button')).some(x=>x.textContent==='Add member'&&!x.disabled)"), "add employee enabled");
+      await a.click("Add member");
+      await until(() => a.run("Array.from(document.querySelectorAll('dialog[open] .conversation-members li')).some(x=>x.textContent.includes(" + JSON.stringify(name) + "))"), "member saved " + name);
+    }
+    await a.run("document.querySelector('dialog[open] [aria-label=\"Close dialog\"]').click()");
+    const selectEngineering = async browser => {
+      await until(() => browser.run("Array.from(document.querySelectorAll('.conversation-row > span:first-of-type')).some(x=>x.textContent==='engineering')"), "engineering is visible");
+      await browser.click("engineering");
+      await until(() => browser.run("document.querySelector('.chat-title h1')?.textContent === 'engineering' && Boolean(document.querySelector('.composer textarea'))"), "engineering composer");
+    };
+    await Promise.all([selectEngineering(b), selectEngineering(c)]);
+    const body = "Engineering channel message from Employee A";
+    await send(a, body, true);
+    await Promise.all([until(() => b.shows(body), "B receives channel message"), until(() => c.shows(body), "C receives channel message")]);
+
+    const readMeeting = browser => browser.run("(" + (async () => {
+      const list = await fetch("/api/v1/conversations?workspace_id=f0000000-0000-4000-8000-000000000001").then(r => r.json());
+      const channel = list.conversations.find(item => item.name === "engineering");
+      return fetch("/api/v1/conversations/" + channel.id + "/meetings/active").then(r => r.json());
+    }).toString() + ")()");
+    const flags = [b.meetingSignals(), c.meetingSignals()];
+    const toggleCamera = browser => browser.run("document.querySelector('.meeting-actions input').click()");
+    await until(() => a.run("Boolean(document.querySelector('[aria-label=\"Start video meeting\"]:not(:disabled)'))"), "start video meeting");
+    await toggleCamera(a);
+    await a.run("document.querySelector('[aria-label=\"Start video meeting\"]').click()");
+    await Promise.all([b,c].map((browser, index) => until(() => browser.meetingSignals() > flags[index], "authorized meeting WebSocket frame")));
+    const previousPage = await c.run("performance.timeOrigin");
+    await c.go("/workspace");
+    await until(async () => await c.run("performance.timeOrigin") !== previousPage, "fresh meeting recipient page");
+    await selectEngineering(c);
+    await until(() => c.shows("Meeting in progress"), "meeting snapshot recovered after page reload");
+
+    for (const browser of [b,c]) {
+      await until(() => browser.shows("Meeting in progress"), "channel meeting notification");
+      await toggleCamera(browser);
+      await browser.click("Join meeting");
+    }
+    const ids = [
+      "f0000000-0000-4000-8000-000000000002",
+      "f0000000-0000-4000-8000-000000000003",
+      "f0000000-0000-4000-8000-000000000006",
+    ];
+    const seen = browser => browser.run("Array.from(document.querySelectorAll('.meeting-tile'), tile=>tile.dataset.participantId).sort()");
+    for (const browser of [a,b,c]) {
+      await until(async () => JSON.stringify(await seen(browser)) === JSON.stringify(ids), "three distinct LiveKit identities");
+      await until(() => browser.run("Array.from(document.querySelectorAll('.meeting-tile video')).filter(v=>v.videoWidth>0 && v.currentTime>0).length===3"), "three camera tracks render");
+      await until(() => browser.run("Array.from(document.querySelectorAll('.meeting-overlay audio')).some(x=>x.currentTime>0 && x.srcObject?.getAudioTracks().some(t=>t.readyState==='live'))"), "remote meeting audio");
+    }
+    const firstMeeting = (await readMeeting(a)).meeting.id;
+    const control = (browser, label) => browser.run("document.querySelector('.meeting-overlay [aria-label=\"" + label + "\"]:not(:disabled)')?.click()");
+    await control(b, "Mute microphone");
+    await until(() => b.run("Boolean(document.querySelector('.meeting-overlay [aria-label=\"Unmute microphone\"]'))"), "B mutes microphone");
+    await control(c, "Turn camera off");
+    await until(() => a.run("Boolean(document.querySelector('.meeting-tile[data-participant-id=\""+ids[2]+"\"] .call-avatar'))"), "C camera off falls back to avatar");
+    await a.click("Back to messages");
+    await choose(a);
+    await a.click("Return to meeting");
+    await until(async () => (await seen(a)).length === 3, "meeting remains active after navigating");
+    await b.click("Leave meeting");
+    await until(async () => (await seen(a)).length === 2 && (await seen(c)).length === 2, "leaving one employee leaves two active");
+    await a.run("window.previousMeetingSocket = window.workspaceTestMediaSockets.at(-1).url; true");
+    await a.click("End meeting");
+    for (const browser of [a,c]) await until(() => browser.run("!document.querySelector('.meeting-overlay')"), "host ends the room");
+    assert.equal((await readMeeting(a)).meeting, null);
+    assert.equal(await c.run("fetch('/api/v1/meetings/" + firstMeeting + "/token', {method:'POST'}).then(r=>r.status)"), 409);
+    // Reuse the original SDK signaling address in the fixture browser only. Keep its token out of output.
+    assert.equal(await a.run("new Promise(resolve=>{ const ws=new WebSocket(window.previousMeetingSocket); ws.onerror=()=>resolve(true); ws.onopen=()=>{ws.close();resolve(false)}; })"), true);
+    await selectEngineering(a);
+    await until(() => a.run("Boolean(document.querySelector('[aria-label=\"Start voice meeting\"]:not(:disabled)'))"), "new meeting available");
+    await a.run("document.querySelector('[aria-label=\"Start voice meeting\"]').click()");
+    await until(() => a.shows("voice meeting"), "separate voice meeting");
+    const secondMeeting = (await readMeeting(a)).meeting.id;
+    assert.notEqual(firstMeeting, secondMeeting);
+    await a.click("End meeting");
+    await until(() => a.run("!document.querySelector('.meeting-overlay')"), "second meeting ends");
+    console.log("Three distinct employees created a private channel, shared a live message, and joined, left and ended one real LiveKit video meeting. A second meeting used a new room.");
+  }
+
   membership("now()");
   try {
     const status = await b.run("Promise.all([fetch('/api/v1/conversations/" + channel + "/messages').then(r=>r.status)," +
@@ -417,6 +516,7 @@ try {
 } finally {
   a?.close();
   b?.close();
+  c?.close();
   for (const child of children) {
     if (child.pid) spawnSync("taskkill.exe", ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore" });
   }

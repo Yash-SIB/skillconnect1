@@ -25,8 +25,6 @@ import (
 )
 
 const Workspace = "f0000000-0000-4000-8000-000000000001"
-const EmployeeA = "f0000000-0000-4000-8000-000000000002"
-const EmployeeB = "f0000000-0000-4000-8000-000000000003"
 const cookieName = "skillconnect-mvp"
 const sessionAge = 2 * time.Hour
 
@@ -78,18 +76,39 @@ func New(pool *pgxpool.Pool, address string) (*Gateway, error) {
 			return err == nil && present
 		},
 	}
-	for _, entry := range []struct{ name, id, env string }{
-		{"employee-a", EmployeeA, "MVP_EMPLOYEE_A_KEY_HASH"},
-		{"employee-b", EmployeeB, "MVP_EMPLOYEE_B_KEY_HASH"},
+	hashes := make(map[[32]byte]bool)
+	for _, entry := range []struct {
+		name, env string
+		optional  bool
+	}{
+		{"employee-a", "MVP_EMPLOYEE_A_KEY_HASH", false},
+		{"employee-b", "MVP_EMPLOYEE_B_KEY_HASH", false},
+		{"employee-c", "MVP_EMPLOYEE_C_KEY_HASH", true},
 	} {
-		decoded, err := hex.DecodeString(os.Getenv(entry.env))
-		if err != nil || len(decoded) != 32 {
-			return nil, errors.New("configure both MVP access-key hashes")
+		value := os.Getenv(entry.env)
+		if value == "" && entry.optional {
+			continue
 		}
-		g.accounts[entry.name] = account{id: entry.id, hash: [32]byte(decoded)}
-	}
-	if g.accounts["employee-a"].hash == g.accounts["employee-b"].hash {
-		return nil, errors.New("MVP access keys must be distinct")
+		decoded, err := hex.DecodeString(value)
+		if err != nil || len(decoded) != 32 {
+			return nil, errors.New("configure valid MVP access-key hashes")
+		}
+		hash := [32]byte(decoded)
+		if hashes[hash] {
+			return nil, errors.New("MVP access keys must be distinct")
+		}
+		hashes[hash] = true
+		// Resolve the local-only account through its provisioned fixture record.
+		var id string
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err = pool.QueryRow(ctx, `SELECT min(u.id::text) FROM public.users u JOIN public.workspace_members w ON w.user_id=u.id
+			WHERE w.workspace_id=$1 AND lower(u.email)=$2 AND u.oidc_subject IS NULL GROUP BY w.workspace_id HAVING count(*)=1`,
+			Workspace, entry.name+"@example.test").Scan(&id)
+		cancel()
+		if err != nil {
+			return nil, errors.New("provision the configured local MVP accounts before starting the gateway")
+		}
+		g.accounts[entry.name] = account{id: id, hash: hash}
 	}
 	webAddr := os.Getenv("MVP_WEB_ADDR")
 	if webAddr == "" {

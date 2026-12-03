@@ -25,9 +25,10 @@ type subscription struct {
 }
 
 type outbound struct {
-	value   any
-	private bool
-	sub     *subscription
+	authorizedRoom *room
+	value          any
+	private        bool
+	sub            *subscription
 }
 
 type client struct {
@@ -214,6 +215,31 @@ func (h *Hub) NotifyCall(first, second string) {
 	for c := range h.clients {
 		if c.employeeID == first || c.employeeID == second {
 			c.enqueue(outbound{value: response{Version: Version, Type: "call.changed"}, private: true})
+		}
+	}
+}
+
+func (h *Hub) NotifyChannel(employee string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for c := range h.clients {
+		if c.employeeID == employee {
+			c.enqueue(outbound{value: response{Version: Version, Type: "channel.changed"}, private: true})
+		}
+	}
+}
+
+func (h *Hub) NotifyMeeting(workspace, conversation string, employees []string) {
+	recipients := make(map[string]struct{}, len(employees))
+	for _, id := range employees {
+		recipients[id] = struct{}{}
+	}
+	key := room{workspaceID: workspace, conversationID: conversation}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for c := range h.clients {
+		if _, ok := recipients[c.employeeID]; ok {
+			c.enqueue(outbound{value: response{Version: Version, Type: "meeting.changed", ConversationID: conversation}, private: true, authorizedRoom: &key})
 		}
 	}
 }

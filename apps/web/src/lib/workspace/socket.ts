@@ -46,6 +46,8 @@ export function createWorkspaceSocket({
 }: { enabled: boolean; onStatus: (status: SocketStatus) => void; connect?: () => SocketTransport; clock?: Clock }) {
   let socket: SocketTransport | undefined;
   let running = false;
+  let onChannelChanged: (() => void) | undefined;
+  let onMeetingChanged: ((id: string) => void) | undefined;
   let onCallChanged: (() => void) | undefined;
   let status: SocketStatus = "disconnected";
   let retries = 0;
@@ -156,6 +158,11 @@ export function createWorkspaceSocket({
         try {
           const value = JSON.parse(data);
           if (value?.version === 1 && value.type === "call.changed") { onCallChanged?.(); return; }
+          if (value?.version === 1 && value.type === "channel.changed") { onChannelChanged?.(); return; }
+          if (value?.version === 1 && value.type === "meeting.changed" && isSocketId(value.conversation_id)) {
+            onMeetingChanged?.(value.conversation_id);
+            return;
+          }
         } catch { /* The normal parser handles malformed messages. */ }
       }
       const event = parseSocketEvent(data);
@@ -195,6 +202,14 @@ export function createWorkspaceSocket({
   }
 
   return {
+    watchChannels(listener: () => void) {
+      onChannelChanged = listener;
+      return () => { if (onChannelChanged === listener) onChannelChanged = undefined; };
+    },
+    watchMeetings(listener: (id: string) => void) {
+      onMeetingChanged = listener;
+      return () => { if (onMeetingChanged === listener) onMeetingChanged = undefined; };
+    },
     watchCalls(listener: () => void) {
       onCallChanged = listener;
       return () => { if (onCallChanged === listener) onCallChanged = undefined; };

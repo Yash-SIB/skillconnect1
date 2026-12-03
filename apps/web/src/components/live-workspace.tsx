@@ -12,6 +12,8 @@ import { prepareMessage } from "@/lib/workspace/sending";
 import { createWorkspaceSocket, type SocketStatus } from "@/lib/workspace/socket";
 import { ChatHeader, MessageList } from "./chat";
 import { CallSurface, useCalls } from "./direct-call";
+import { ChannelDirectory, ChannelMemberControls } from "./channel-tools";
+import { MeetingActions, MeetingSurface, useChannelMeeting } from "./channel-meeting";
 import { MessageComposer } from "./composer";
 import { Modal } from "./dialogs";
 import { NavigationRail, WorkspaceSidebar } from "./navigation";
@@ -59,6 +61,7 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
   const [items, setItems] = useState<Resource<ApiConversation[]>>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
   const [selected, setSelected] = useState("");
+  const [channelPanel, setChannelPanel] = useState<"create" | "browse">();
   const [people, setPeople] = useState<Record<string, ReadonlyMap<string, Person>>>({});
   const [expired, setExpired] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -144,9 +147,33 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
     });
   }
 
-  if (expired) return <LiveGate loginRequired />;
+
   const conversations = items.status === "ready" ? items.value.map((item) => displayConversation(item, people[item.id]?.size ? people[item.id] : dmNames)) : [];
   const conversation = conversations.find(({ id }) => id === selected) ?? conversations[0];
+  const channelId = conversation && !conversation.person ? conversation.id : "";
+  const meetings = useChannelMeeting(adapter, channelId, realtimeEnabled && !expired, checkSession);
+  const refreshMeeting = meetings.refresh;
+  const refreshConversations = useCallback(() => setAttempt(value => value + 1), []);
+  const dmBusy = calls.call?.status === "ringing" || calls.call?.status === "accepted";
+  useEffect(() => socket.watchChannels(refreshConversations), [refreshConversations, socket]);
+  useEffect(() => socket.watchMeetings(refreshMeeting), [refreshMeeting, socket]);
+  useEffect(() => {
+    if (connection !== "connected" || expired) return;
+    const timer = setTimeout(refreshConversations, 0);
+    return () => clearTimeout(timer);
+  }, [connection, expired, refreshConversations]);
+
+  const currentMeetingChannel = meetings.joined?.meeting.conversation_id;
+  useEffect(() => {
+    if (connection !== "connected" || expired) return;
+    const timer = setTimeout(() => {
+      if (channelId) void refreshMeeting(channelId);
+      if (currentMeetingChannel && currentMeetingChannel !== channelId) void refreshMeeting(currentMeetingChannel);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [channelId, connection, currentMeetingChannel, expired, refreshMeeting]);
+
+  if (expired) return <LiveGate loginRequired />;
 
   function closeNavigation() {
     setMobileOpen(false);
@@ -181,12 +208,14 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
         signOut={signOut} signOutError={signOutError}
         navigation={{ expanded: mobileOpen, toggle: toggleMobile }} navigationButtonRef={toggle} />
       <NavigationRail home={goHome} sidebar={{ expanded: !desktopCollapsed, toggle: () => setDesktopCollapsed(value => !value) }} />
-      <WorkspaceSidebar conversations={conversations} activeId={conversation?.id ?? ""} choose={choose} live ready={items.status === "ready"}
+      <WorkspaceSidebar conversations={conversations} activeId={conversation?.id ?? ""} choose={choose} channelActions={{create: () => setChannelPanel("create"), browse: () => setChannelPanel("browse"), inProgress: meetings.activeChannels}} live ready={items.status === "ready"}
         hidden={desktopCollapsed && !mobileOpen} mobileOpen={mobileOpen} closeMobile={closeNavigation} closeButtonRef={closeButton} />
       {conversation ? <LiveConversation key={conversation.id} conversation={conversation} adapter={adapter}
         title={title} people={people[conversation.id] ?? emptyPeople}
         rememberMembers={rememberMembers} checkSession={checkSession} pendingSend={pendingSends.get(conversation.id)}
-        rememberSend={rememberSend} calls={calls} socket={realtimeEnabled ? socket : undefined} /> :
+        rememberSend={rememberSend} calls={calls} meetingBusy={Boolean(meetings.joined) || meetings.busy}
+        meetingControls={!conversation.person && <MeetingActions conversation={conversation} meetings={meetings} blocked={dmBusy} />}
+        memberRevision={attempt} onLeave={() => { setSelected(""); refreshConversations(); }} socket={realtimeEnabled ? socket : undefined} /> :
         <main className="chat">
           {items.status === "loading" && <WorkspaceStatus loading="Loading conversations…" />}
           {items.status === "error" && <WorkspaceStatus error={items.error} retry={() => {
@@ -195,12 +224,15 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
           }} />}
           {items.status === "ready" && <p className="workspace-state">You don’t belong to any conversations in this workspace yet.</p>}
         </main>}
-      <CallSurface calls={calls} />
+      {channelPanel && <ChannelDirectory mode={channelPanel} adapter={adapter} close={() => setChannelPanel(undefined)}
+        select={id => { setChannelPanel(undefined); choose(id); refreshConversations(); }} failure={checkSession} />}
+      <CallSurface calls={calls} mediaBusy={Boolean(meetings.joined) || meetings.busy} />
+      <MeetingSurface meetings={meetings} adapter={adapter} failure={checkSession} />
     </div>
   );
 }
 
-function LiveConversation({ conversation, adapter, title, people, rememberMembers, checkSession, pendingSend, rememberSend, socket, calls }: {
+function LiveConversation({ conversation, adapter, title, people, rememberMembers, checkSession, pendingSend, rememberSend, socket, calls, meetingBusy, meetingControls, memberRevision, onLeave }: {
   conversation: Conversation;
   adapter: Adapter;
   title: React.Ref<HTMLHeadingElement>;
@@ -211,6 +243,10 @@ function LiveConversation({ conversation, adapter, title, people, rememberMember
   rememberSend: (id: string, input?: SendMessageRequest) => void;
   socket?: WorkspaceSocket;
   calls: ReturnType<typeof useCalls>;
+  meetingBusy: boolean;
+  meetingControls?: React.ReactNode;
+  memberRevision: number;
+  onLeave: () => void;
 }) {
   const { id } = conversation;
   const [history, setHistory] = useState<Resource<ApiMessagePage>>({ status: "loading" });
@@ -243,19 +279,27 @@ function LiveConversation({ conversation, adapter, title, people, rememberMember
       (value) => { if (!request.signal.aborted) setHistory({ status: "ready", value }); },
       (error) => rejected(error, (failure) => setHistory({ status: "error", error: failure })),
     );
-    adapter.members(id, request.signal).then(
-      (value) => {
-        if (request.signal.aborted) return;
-        setMembers({ status: "ready", value });
-        rememberMembers(id, value);
-      },
-      (error) => rejected(error, (failure) => {
-        rememberMembers(id, []);
-        setMembers({ status: "error", error: failure });
-      }),
-    );
     return () => request.abort();
-  }, [adapter, attempt, checkSession, id, rememberMembers]);
+  }, [adapter, attempt, checkSession, id]);
+
+  const refreshMembers = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const value = await adapter.members(id, signal);
+      if (signal?.aborted) return;
+      setMembers({ status: "ready", value });
+      rememberMembers(id, value);
+    } catch (failure) {
+      if (signal?.aborted) return;
+      checkSession(failure);
+      setMembers({ status: "error", error: failure });
+    }
+  }, [adapter, checkSession, id, rememberMembers]);
+
+  useEffect(() => {
+    const request = new AbortController();
+    const timer = setTimeout(() => { void refreshMembers(request.signal); }, 0);
+    return () => { clearTimeout(timer); request.abort(); };
+  }, [attempt, memberRevision, refreshMembers]);
 
   const page = history.status === "ready" ? history.value : undefined;
   const boundary = page?.messages.at(-1)?.id;
@@ -367,10 +411,10 @@ function LiveConversation({ conversation, adapter, title, people, rememberMember
 
   return (
     <main className="chat">
-      <ChatHeader conversation={conversation} titleRef={title} showMembers={() => setShowMembers(true)} callControls={conversation.person && calls.ready && <div className="chat-call-controls" role="group" aria-label="Direct message calls">
-        <IconButton icon="phone" label="Start voice call" onClick={() => calls.start(id,"voice")} />
-        <IconButton icon="video" label="Start video call" onClick={() => calls.start(id,"video")} />
-      </div>} />
+      <ChatHeader conversation={conversation} titleRef={title} showMembers={() => setShowMembers(true)} memberCount={!conversation.person && members.status === "ready" ? members.value.length : undefined} callControls={conversation.person ? calls.ready && <div className="chat-call-controls" role="group" aria-label="Direct message calls">
+        <IconButton icon="phone" label="Start voice call" disabled={meetingBusy} onClick={() => calls.start(id,"voice")} />
+        <IconButton icon="video" label="Start video call" disabled={meetingBusy} onClick={() => calls.start(id,"video")} />
+      </div> : meetingControls} />
       {history.status === "loading" && <WorkspaceStatus loading="Loading message history…" />}
       {history.status === "error" && <WorkspaceStatus error={history.error} retry={reload} />}
       {page && <>
@@ -395,6 +439,8 @@ function LiveConversation({ conversation, adapter, title, people, rememberMember
         {members.status === "ready" && (members.value.length ?
           <ul className="conversation-members">{members.value.map((person) => <li key={person.id}><Avatar person={person} />{person.name}</li>)}</ul> :
           <p>No active members to display.</p>)}
+        {!conversation.person && <ChannelMemberControls id={id} members={members.status === "ready" ? members.value : []}
+          adapter={adapter} changed={refreshMembers} left={onLeave} failure={checkSession} />}
       </Modal>}
     </main>
   );

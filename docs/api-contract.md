@@ -36,7 +36,7 @@ Messages are returned newest first by `(created_at, id)`. The default limit is 5
 
 ### Access and errors
 
-- Every operation checks that the caller's employee account and workspace membership are active. Listing, reading, and sending also require active conversation membership, including for public channels. Channel discovery and join or invite flows are outside this increment.
+- Every operation checks that the caller's employee account and workspace membership are active. Listing, reading, and sending also require active conversation membership, including for public channels. The channel management routes below support discovery, joining, and authorized member changes.
 - Member lists expose active member IDs and display names. Adding or resolving a DM requires both employees to be active in the same workspace. Sending to a DM also checks that the peer is still active there. An active participant can still read past DM messages after the other employee's departure.
 - PostgreSQL uses parameterized statements. Conversation creation and membership insertion are atomic. Message sends use the existing unique key with `ON CONFLICT` and a follow-up read under Read Committed to return the winner of a concurrent retry. [PostgreSQL transaction isolation](https://www.postgresql.org/docs/18/transaction-iso.html)
 
@@ -114,3 +114,31 @@ These routes use the authenticated loopback MVP gateway. They require the same c
 The active snapshot contains id, conversationId, kind, status, peer (display name), role (caller or callee), and owned (yes or no). The persisted call starts in ringing and may become accepted, declined, cancelled or missed. Either authorized participant may end an accepted call. The call UI derives connecting, connected and reconnecting states from LiveKit. A five-second outgoing cooldown and the busy check limit repeat ringing. The server permits one open call per employee and expires unanswered invitations after 30 seconds. Retry the original start UUID and call kind to recover the current result of an uncertain request. Already-applied actions return the current result when they can be reconciled for the requesting participant.
 
 After commit the hub sends only the two employees the frame {"version":1,"type":"call.changed"}. A conversation subscription is unnecessary. The frame carries no call identifiers or employee data. Clients refetch the authenticated snapshot and reconcile duplicate or missed signals with REST. See the [local calling runbook](local-calling.md).
+
+## Channel management
+
+Authenticated channel creation accepts an optional `description` up to 500 Unicode characters. The server trims input, removes a leading #, lowercases channel names, and enforces uniqueness within each workspace. New channels record their creator and first member. Public channels are discoverable inside the authorized workspace. Message history and live events require explicit membership for either visibility.
+
+| Method and path | Request | Success |
+| --- | --- | --- |
+| GET /api/v1/channels/discover | workspace_id query | 200 with channels eligible to join |
+| GET /api/v1/conversations/{id}/channel-settings | Empty | 200 with can_manage, can_leave, optional creator_id, and eligible employees for a manager |
+| POST /api/v1/conversations/{id}/channel-membership/join | Empty | 204 |
+| POST /api/v1/conversations/{id}/channel-membership/leave | Empty | 204 |
+| POST /api/v1/conversations/{id}/channel-membership/add | JSON with employee_id | 204 |
+| POST /api/v1/conversations/{id}/channel-membership/remove | JSON with employee_id | 204 |
+
+The existing members route lists active members. Active channel creators and channel members with workspace owner or admin roles can add and remove. A creator must remain a member in this release. Duplicate or inapplicable mutations return 409. Inaccessible channels and ineligible member targets return 404. A scoped, metadata-free channel.changed WebSocket event invalidates conversation and member lists after commit.
+
+## Group meetings
+
+| Method and path | Request | Success |
+| --- | --- | --- |
+| POST /api/v1/conversations/{id}/meetings | JSON kind voice or video | 201 with the new meeting, or 200 with the current meeting |
+| GET /api/v1/conversations/{id}/meetings/active | Empty | 200 with available and meeting, where meeting can be null |
+| POST /api/v1/meetings/{id}/token | Empty | 200 with url and a short-lived token |
+| POST /api/v1/meetings/{id}/end | Empty | 200 with room_closed true, or 202 with room_closed false and durable closure retries |
+
+The meeting snapshot has id, conversation_id, kind, created_by, organizer, created_at, and can_end. All routes check active membership in the channel and workspace. Meeting start and admission serialize with member removal and end. A meeting token grants at most a two-minute admission window to the server-selected room. Voice grants allow microphone publication. Video grants allow microphone and camera publication. Both allow subscription. Ending requires organizer or channel-management permission. Leaving media is a local disconnect.
+
+Version 1 meeting.changed includes conversation_id only. The hub targets active members and checks membership again before sending. Clients refetch the authorized snapshot after a notification, reconnect, or page refresh. [Local meeting runbook](channel-meetings.md)

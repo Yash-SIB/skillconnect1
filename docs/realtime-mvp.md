@@ -61,3 +61,5 @@ After the two-session messaging demo, add a server-side LiveKit token endpoint t
 
 
 For one-to-one voice and video, follow the [local calling runbook](local-calling.md).
+
+For authenticated channel creation, member management, and the third test account, see [local group meetings](channel-meetings.md).

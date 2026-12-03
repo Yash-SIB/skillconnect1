@@ -93,6 +93,21 @@ func TestRealtimePostgres(t *testing.T) {
 	sendCommand(t, otherWorkspaceClient, "conversation.subscribe", otherChannel)
 	expectSocketEvent(t, otherWorkspaceClient, "conversation.subscribed", otherChannel)
 
+	offscreen := openSocket(alex)
+	sendCommand(t, offscreen, "conversation.unsubscribe", mainChannel)
+	expectSocketEvent(t, offscreen, "conversation.unsubscribed", mainChannel)
+	// Even stale recipient lists must be checked again at delivery time.
+	hub.NotifyMeeting(mainWorkspace, mainChannel, []string{alex, blair, casey})
+	for _, conn := range []*websocket.Conn{first, second, offscreen} {
+		expectSocketEvent(t, conn, "meeting.changed", mainChannel)
+	}
+	for _, conn := range []*websocket.Conn{sameWorkspaceOutsider, otherWorkspaceClient} {
+		sendCommand(t, conn, "conversation.unsubscribe", otherChannel)
+		expectSocketEvent(t, conn, "conversation.unsubscribed", otherChannel)
+	}
+	sendCommand(t, otherWorkspaceClient, "conversation.subscribe", otherChannel)
+	expectSocketEvent(t, otherWorkspaceClient, "conversation.subscribed", otherChannel)
+
 	const clientOne = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa21"
 	const clientTwo = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa22"
 	const clientThree = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa23"
