@@ -7,6 +7,7 @@ import { ConnectionState, Track, type Room } from "livekit-client";
 import { Modal } from "./dialogs";
 import { IconButton } from "./ui";
 import { CallRoom, isRoomConnection, type MediaJoinStatus, type RoomConnection } from "./call-room";
+import { ScreenShareButton, SharedScreens, useScreenSharing } from "./screen-sharing";
 import { useCallInput } from "./use-call-input";
 import "@livekit/components-styles";
 
@@ -112,12 +113,14 @@ function CallMedia({ call, end, room, join, startCamera }: { call: Call; end: ()
   const local = camera.enabled && cameras.find(({ participant }) => participant.isLocal);
   const me = participants.find(participant => participant.isLocal)?.name || "You";
   const connected = connection === ConnectionState.Connected;
+  const sharing = useScreenSharing(room, connected);
   const status = connected ? (peerConnected ? "Connected" : "Waiting for " + call.peer) :
     (connection === ConnectionState.Reconnecting || connection === ConnectionState.SignalReconnecting) ? "Reconnecting…" :
     connection === ConnectionState.Disconnected && join === "failed" ? "Unable to connect to the call." :
     connection === ConnectionState.Disconnected && join === "joined" ? "Disconnected" : "Connecting…";
   const time = Math.floor(elapsed / 60).toString().padStart(2, "0") + ":" + (elapsed % 60).toString().padStart(2, "0");
   return <>
+    <SharedScreens sharing={sharing} />
     <div className="call-stage">
       {call.kind === "video" && remote ? <VideoTrack trackRef={remote} /> : <Face name={call.peer} />}
       {call.kind === "video" && <figure className="call-self">
@@ -128,6 +131,7 @@ function CallMedia({ call, end, room, join, startCamera }: { call: Call; end: ()
       </div>
     </div>
     <div className="call-dock">
+      <ScreenShareButton sharing={sharing} />
       <IconButton onClick={mic.toggle} icon="mic" label={mic.enabled ? "Mute microphone" : "Unmute microphone"}
         aria-pressed={mic.enabled} disabled={!connected || mic.pending} />
       {call.kind === "video" && <IconButton onClick={camera.toggle} icon="video" label={camera.enabled ? "Turn camera off" : "Turn camera on"}

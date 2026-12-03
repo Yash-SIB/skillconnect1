@@ -31,10 +31,12 @@ export function NavigationRail({ profile, open, home, sidebar }: { profile?: Per
 }
 
 function Section({ title, icon, action, actionLabel, children, collapsible }: { title: string; icon: IconName; action?: () => void; actionLabel?: string; collapsible?: boolean; children: React.ReactNode }) {
-  if (collapsible) return <details className="side-section side-group" open>
+  if (collapsible) return <div className="side-group-container"><details className="side-section side-group" open>
     <summary><Icon name={icon} /><span>{title}</span><Icon name="chevron" className="side-group-chevron" /></summary>
     {children}
-  </details>;
+  </details>
+    {action && actionLabel && <IconButton icon="plus" className="side-group-action" label={actionLabel} onClick={action} />}
+  </div>;
   return (
     <section className="side-section">
       <h2><Icon name={icon} /><span>{title}</span>{action && actionLabel && <IconButton icon="plus" label={actionLabel} onClick={action} />}</h2>
@@ -79,9 +81,10 @@ export function SetupChecklist({ done, open, focusComposer }: { done: Task[]; op
   );
 }
 
-export function WorkspaceSidebar({ conversations, activeId, choose, open, done, focusComposer, mobileOpen, closeMobile, closeButtonRef, homeId, live, hidden, ready, channelActions }: {
+export function WorkspaceSidebar({ conversations, activeId, choose, open, done, focusComposer, mobileOpen, closeMobile, closeButtonRef, homeId, live, hidden, ready, channelActions, newDirectMessage }: {
   conversations: Conversation[]; activeId: string; choose: (id: string) => void; open?: OpenPanel; done?: Task[];
   focusComposer?: () => void; mobileOpen: boolean; closeMobile: () => void; closeButtonRef: React.Ref<HTMLButtonElement>; homeId?: string; live?: boolean; hidden?: boolean; ready?: boolean;
+  newDirectMessage?: () => void;
   channelActions?: { create: () => void; browse: () => void; inProgress: string[] };
 }) {
   const channels = conversations.filter(conversation => !conversation.person);
@@ -107,7 +110,7 @@ export function WorkspaceSidebar({ conversations, activeId, choose, open, done, 
           </>}
           {open && <button type="button" className="side-row side-action" onClick={() => open("channel")}><Icon name="plus" />Add channel</button>}
         </Section>
-        <Section title="Direct messages" icon="users" collapsible={live}>
+        <Section title="Direct messages" icon="users" collapsible={live} action={newDirectMessage} actionLabel="New direct message">
           {directMessages.map(renderRow)}
           {live && ready && !directMessages.length && <p className="side-empty">No direct messages</p>}
           {open && <>

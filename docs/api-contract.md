@@ -139,6 +139,20 @@ The existing members route lists active members. Active channel creators and cha
 | POST /api/v1/meetings/{id}/token | Empty | 200 with url and a short-lived token |
 | POST /api/v1/meetings/{id}/end | Empty | 200 with room_closed true, or 202 with room_closed false and durable closure retries |
 
-The meeting snapshot has id, conversation_id, kind, created_by, organizer, created_at, and can_end. All routes check active membership in the channel and workspace. Meeting start and admission serialize with member removal and end. A meeting token grants at most a two-minute admission window to the server-selected room. Voice grants allow microphone publication. Video grants allow microphone and camera publication. Both allow subscription. Ending requires organizer or channel-management permission. Leaving media is a local disconnect.
+The meeting snapshot has id, conversation_id, kind, created_by, organizer, created_at, and can_end. All routes check active membership in the channel and workspace. Meeting start and admission serialize with member removal and end. A meeting token grants at most a two-minute admission window to the server-selected room. Voice grants allow microphone and screen-video publication. Video grants also allow camera publication. Both allow subscription. Ending requires organizer or channel-management permission. Leaving media is a local disconnect.
 
 Version 1 meeting.changed includes conversation_id only. The hub targets active members and checks membership again before sending. Clients refetch the authorized snapshot after a notification, reconnect, or page refresh. [Local meeting runbook](channel-meetings.md)
+
+## Employee discovery and direct messages
+
+`GET /api/v1/employees?workspace_id=<uuid>&q=<display-name>` requires a valid employee session and active workspace membership. The optional `q` parameter is a case-insensitive literal display-name filter, limited to 100 Unicode characters after trimming. The result is sorted by display name and employee ID and limited to 40 rows. The signed-in employee, disabled users, and removed members are excluded.
+
+```json
+{"employees":[{"id":"<uuid>","display_name":"Alex"}]}
+```
+
+The route returns `401` for an unauthenticated request, `403` when the workspace is inaccessible, and `400` for invalid input. It returns no email or authentication attributes. Open a DM using the existing `POST /api/v1/conversations` direct-message request. The server validates both active workspace members and reuses the unique DM for their pair. After creation commits, a metadata-free `conversation.changed` WebSocket event with `version: 1` refreshes authenticated conversation lists for the two employees. Clients that missed the event recover through the existing list endpoint.
+
+## Screen sharing grants
+
+Direct call and channel meeting tokens authorize screen video in their existing LiveKit rooms. Microphone and screen video are permitted in both call types. The existing direct-call grants still permit camera, which the client offers only in video calls. Group meeting grants permit camera only for video meetings. Screen audio is excluded. The LiveKit participants and track publications carry presentation state. No screen-sharing API or messaging socket is needed to start or stop capture.

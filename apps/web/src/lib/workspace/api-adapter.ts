@@ -33,6 +33,9 @@ export function displayMessage(item: ApiMessage, members: ReadonlyMap<string, Pe
 
 export function createApiWorkspace(workspaceId: string, client = createMessagingClient()) {
   return {
+    async employees(term: string, signal?: AbortSignal) {
+      return (await client.employees(workspaceId, term, signal)).map(displayMember);
+    },
     conversations: (signal?: AbortSignal) => client.listConversations(workspaceId, signal),
     createConversation: (input: CreateConversation, signal?: AbortSignal) => client.createConversation({ ...input, workspace_id: workspaceId }, signal),
     discoverChannels: (signal?: AbortSignal) => client.discoverChannels(workspaceId, signal),

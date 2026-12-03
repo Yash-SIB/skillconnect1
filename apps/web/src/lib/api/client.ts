@@ -94,6 +94,12 @@ export function createMessagingClient(fetcher: typeof fetch = fetch) {
   };
 
   return {
+    async employees(workspaceId: string, term: string, signal?: AbortSignal) {
+      const search = new URLSearchParams({ workspace_id: workspaceId, q: term });
+      const response = await request("/api/v1/employees?" + search, (value): value is { employees: ApiMember[] } =>
+        record(value) && arrayOf(value.employees, member), signal);
+      return response.employees;
+    },
     async listConversations(workspaceId: string, signal?: AbortSignal) {
       const search = new URLSearchParams({ workspace_id: workspaceId });
       const result = await request(`${base}?${search}`, (value): value is { conversations: ApiConversation[] } =>

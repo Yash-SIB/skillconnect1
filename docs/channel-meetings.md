@@ -4,9 +4,10 @@ Use Node.js 22, Go 1.25 or newer, PostgreSQL 18, and the Windows AMD64 LiveKit 1
 
 ## Start the services
 
-In terminal 1, set the database URL and apply migrations. Replace the connection placeholders with the URL-encoded credentials for the dedicated local database. The bootstrap adds a third employee while preserving the original IDs and DM.
+In terminal 1, set the database URL and apply migrations. Replace the connection placeholders with the URL-encoded credentials for the dedicated local database. The bootstrap adds a third employee while preserving the original IDs and DM. Run all terminals from the MVP worktree and put PostgreSQL's Windows binaries on PATH in the terminals that run the bootstrap or browser tests.
 
 ```powershell
+$env:Path = 'C:\Program Files\PostgreSQL\18\bin;' + $env:Path
 $env:DATABASE_URL = 'postgresql://<local-user>:<encoded-password>@127.0.0.1:5432/skillconnect_mvp?sslmode=disable'
 Push-Location apps/api
 go run ./cmd/migrate
@@ -50,7 +51,7 @@ The three accounts are `employee-a`, `employee-b`, and `employee-c` respectively
 
 ## Three-browser checklist
 
-1. Open **http://127.0.0.1:8080/login** in Chrome, Edge, and a separate Chrome profile. Sign in as A, B, and C. C starts with an empty channel list.
+1. Open **http://127.0.0.1:8080/login** in Chrome, Edge, and Brave. Sign in as A, B, and C. C starts with an empty channel list.
 2. In A, create private `#engineering` with a description. Open **Conversation members** and add B and C. Verify each can select `engineering`, sees three members, and receives the message A sends. Reload a browser and verify the channel and its message persist.
 3. In A, turn on the camera option and start a video meeting. In B and C, check **Meeting in progress**, then choose when to enable the camera and select **Join meeting**. Verify three distinct participants and two-way audio. Keep a camera off to verify the avatar fallback.
 4. Mute B's microphone and toggle C's camera. In A, select **Back to messages**, switch channels, and return to the meeting. Have B leave the meeting and verify A and C remain connected.
@@ -58,16 +59,18 @@ The three accounts are `employee-a`, `employee-b`, and `employee-c` respectively
 6. To automate these steps against a fresh fixture, set the values below from the provisioned account keys in another terminal with the same local database URL. Use separate capture devices or headphones for physical-device checks.
 
 ```powershell
+$env:Path = 'C:\Program Files\PostgreSQL\18\bin;' + $env:Path
 $env:TEST_DATABASE_URL = $env:DATABASE_URL
 $env:MVP_TEST_CHROME = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
 $env:MVP_TEST_EDGE = 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
+$env:MVP_TEST_BRAVE = 'C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe'
 $env:MVP_TEST_EMPLOYEE_A_KEY = $accounts[0].key
 $env:MVP_TEST_EMPLOYEE_B_KEY = $accounts[1].key
 $env:MVP_TEST_EMPLOYEE_C_KEY = $accounts[2].key
 node apps/web/tests/mvp-browser.integration.mjs
 ```
 
-Chrome and Edge automation uses synthetic media. Conduct a physical camera, microphone, permission, and network reconnection check before a pilot.
+Chrome, Edge, and Brave automation uses synthetic media. Conduct a physical camera, microphone, permission, and network reconnection check before a pilot.
 
 ## Permissions and deployment limitations
 
@@ -76,3 +79,9 @@ A public channel is discoverable by active employees of the same workspace. Join
 The meeting organizer and active channel managers can end a meeting for everyone. **Leave meeting** disconnects only the local participant. Leaving the channel or removing a member retires an active meeting if that employee organized it or received a grant. The worker also retires meetings when a granted employee or organizer is disabled or loses authorized membership, and applies a two-hour cap. Closure is retried if LiveKit is unavailable. Until closure succeeds, existing media may continue and a previously issued token may still be usable against the existing room. Token expiry limits admission and does not eject a participant. Keeping LiveKit automatic room creation disabled prevents an old token from recreating a deleted room.
 
 Attendance and participant counts come from LiveKit. The Go process stores issued grant identities for revocation and uses metadata-only WebSocket notifications with a REST snapshot fallback. The notification path is single-instance. It does not offer durable delivery or multi-instance fanout. Services are loopback-only and use local fixture authentication. Before staging, provision each distinct employee with their own approved `users` record and active `workspace_members` row, and verify that the staging session service resolves their trusted identity to that record. Production also needs a reviewed HTTPS/WSS gateway and verifier, TLS and TURN for media, and operational alerting for delayed room closure.
+
+## Screen sharing acceptance
+
+Once A, B, and C are in a private channel meeting, turn A's camera off and choose **Share screen**. Select a window, tab, or display using the browser picker. B and C should see A's named presentation above the camera grid. Mute B's microphone and toggle C's camera during the share. Have A use the browser's **Stop sharing** control. The presentation should disappear for everyone, and A should be able to share again. Have B leave while the presentation is active, then verify that A and C stay connected. When A ends the meeting, verify that the browser's capture indicator clears.
+
+The automated test sends a synthetic screen through LiveKit and simulates the browser stopping capture. Use the physical desktop picker and a network interruption in a separate manual check. For browser and permission details, see [Local calling](local-calling.md#screen-sharing).

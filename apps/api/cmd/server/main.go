@@ -75,6 +75,7 @@ func run() error {
 		return err
 	}
 	messaging.Publisher = hub
+	messaging.NotifyConversation = hub.NotifyConversation
 
 	router := httpapi.NewRouter(health, messaging, verifier, socket)
 	var handler http.Handler = router

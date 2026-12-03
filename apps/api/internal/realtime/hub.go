@@ -220,11 +220,19 @@ func (h *Hub) NotifyCall(first, second string) {
 }
 
 func (h *Hub) NotifyChannel(employee string) {
+	h.notifyEmployee(employee, "channel.changed")
+}
+
+func (h *Hub) NotifyConversation(employee string) {
+	h.notifyEmployee(employee, "conversation.changed")
+}
+
+func (h *Hub) notifyEmployee(employee, kind string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for c := range h.clients {
 		if c.employeeID == employee {
-			c.enqueue(outbound{value: response{Version: Version, Type: "channel.changed"}, private: true})
+			c.enqueue(outbound{value: response{Version: Version, Type: kind}, private: true})
 		}
 	}
 }

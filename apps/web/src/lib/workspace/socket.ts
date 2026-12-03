@@ -158,7 +158,7 @@ export function createWorkspaceSocket({
         try {
           const value = JSON.parse(data);
           if (value?.version === 1 && value.type === "call.changed") { onCallChanged?.(); return; }
-          if (value?.version === 1 && value.type === "channel.changed") { onChannelChanged?.(); return; }
+          if (value?.version === 1 && (value.type === "channel.changed" || value.type === "conversation.changed")) { onChannelChanged?.(); return; }
           if (value?.version === 1 && value.type === "meeting.changed" && isSocketId(value.conversation_id)) {
             onMeetingChanged?.(value.conversation_id);
             return;

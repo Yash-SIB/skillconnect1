@@ -7,6 +7,7 @@ import type { createApiWorkspace } from "@/lib/workspace/api-adapter";
 import type { Conversation } from "@/lib/workspace/models";
 import { CallRoom, isRoomConnection, type RoomConnection, type MediaJoinStatus } from "./call-room";
 import { IconButton } from "./ui";
+import { ScreenShareButton, SharedScreens, useScreenSharing } from "./screen-sharing";
 import { useCallInput } from "./use-call-input";
 
 type Adapter = ReturnType<typeof createApiWorkspace>;
@@ -177,12 +178,14 @@ function MeetingMedia({ room, status, joined }: { room: Room; status: MediaJoinS
     return () => { clearTimeout(first); clearInterval(timer); };
   }, [joined.meeting.created_at]);
   const connected = connection === ConnectionState.Connected;
+  const sharing = useScreenSharing(room, connected);
   const reconnecting = connection === ConnectionState.Reconnecting || connection === ConnectionState.SignalReconnecting;
   const label = connected ? "Connected" : reconnecting ? "Reconnecting…" : status === "failed" ? "Could not connect to meeting media." :
     status === "joined" ? "Disconnected" : "Connecting…";
   const duration = Math.floor(elapsed / 60) + ":" + String(elapsed % 60).padStart(2, "0");
   return <>
     <p role="status" className="meeting-status">{label} · {participants.length} {participants.length === 1 ? "participant" : "participants"} · {duration}</p>
+    <SharedScreens sharing={sharing} />
     <div className="meeting-grid">
       {participants.map(person => {
         const name = person.name || (person.isLocal ? "You" : "Participant");
@@ -196,6 +199,7 @@ function MeetingMedia({ room, status, joined }: { room: Room; status: MediaJoinS
       })}
     </div>
     <div className="call-dock">
+      <ScreenShareButton sharing={sharing} />
       <IconButton icon="mic" label={microphone.enabled ? "Mute microphone" : "Unmute microphone"}
         aria-pressed={microphone.enabled} disabled={!connected || microphone.pending} onClick={microphone.toggle} />
       {video && <IconButton icon="video" label={camera.enabled ? "Turn camera off" : "Turn camera on"}

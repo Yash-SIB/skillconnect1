@@ -292,7 +292,7 @@ test("call invalidation works without a conversation subscription and cleans up 
   f.client.stop();
 });
 
-test("channel and meeting notices share the socket and ignore malformed meeting IDs", () => {
+test("conversation, channel and meeting notices share the socket and ignore malformed meeting IDs", () => {
   const f = fixture();
   let channelChanges = 0;
   const meetings = [];
@@ -301,10 +301,11 @@ test("channel and meeting notices share the socket and ignore malformed meeting 
   f.client.start();
   f.sockets[0].opens();
   f.sockets[0].receives({ version: 1, type: "channel.changed" });
+  f.sockets[0].receives({ version: 1, type: "conversation.changed" });
   f.sockets[0].receives({ version: 1, type: "meeting.changed", conversation_id: "invalid" });
   f.sockets[0].receives({ version: 1, type: "meeting.changed", conversation_id: roomA });
   assert.deepEqual(meetings, [roomA]);
-  assert.equal(channelChanges, 1);
+  assert.equal(channelChanges, 2);
   assert.equal(f.sockets[0].sent.length, 0);
   stopChannels();
   stopMeetings();
