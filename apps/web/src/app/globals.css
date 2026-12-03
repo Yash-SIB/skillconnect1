@@ -419,3 +419,20 @@ button, summary { -webkit-tap-highlight-color: transparent; }
   .channel-member-count { font-size: 10px; }
   .meeting-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); }
 }
+
+.side-group-container { position: relative; }
+.side-group-action.icon-button { position: absolute; top: 3px; right: 24px; width: 28px; height: 29px; }
+.dm-employee-list { display: grid; gap: 4px; overflow: auto; max-height: 45dvh; }
+.dm-employee-list button { display: flex; align-items: center; gap: 9px; width: 100%; padding: 6px; border-radius: 7px; text-align: left; }
+.dm-employee-list button:hover { background: #303945; }
+.screen-share-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 38px; white-space: nowrap; }
+.screen-share-button[aria-pressed=true] { background: #23444c; color: #bdefff; }
+.screen-share-button:disabled { opacity: .58; }
+.screen-share-status { color: var(--muted); }
+.screen-presentations { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); flex: none; }
+.screen-presentations figure { min-width: 0; margin: 0; background: #111920; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+.screen-presentations video { width: 100%; height: clamp(150px, 52dvh, 620px); object-fit: contain; background: #0d141a; }
+.screen-presentations figcaption { padding: 5px 10px; color: #c5f4ff; }
+.call-overlay:has(.screen-presentations) .call-stage { min-height: min(150px, 28dvh); flex: none; }
+.meeting-overlay:has(.screen-presentations) .meeting-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 110px), 150px)); }
+.call-overlay .call-dock { flex-wrap: wrap; }

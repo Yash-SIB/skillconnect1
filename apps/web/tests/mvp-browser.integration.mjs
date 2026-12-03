@@ -352,7 +352,7 @@ try {
     await b.run("delete window.callTestInputErrors.audio");
     await b.click("Retry microphone");
     await audio(a);
-    assert.equal(await b.shows("Microphone access is blocked."), false);
+    await until(async () => !await b.shows("Microphone access is blocked."), "microphone warning clears");
 
     await b.run("(" + (() => {
       window.callTestInputErrors.video = "NotFoundError";
@@ -398,14 +398,99 @@ try {
     await b.click("Accept");
     await until(() => b.shows("Unable to connect to the call."), "genuine LiveKit connection failure");
     assert.equal(await b.run("document.querySelector('.call-caption [role=status]').textContent.startsWith('Connected')"), false);
-    assert.equal(await b.shows("Microphone access is blocked."), false);
+    await until(async () => !await b.shows("Microphone access is blocked."), "microphone warning clears");
     await end();
     await choose(a);
   }
 
   if (thirdKey) {
-    c = await browser(binary);
+    c = await browser(process.env.MVP_TEST_BRAVE ?? binary);
     await login(c, "employee-c", thirdKey, true, false);
+    const chooseDM = (browser, name) => browser.run("Array.from(document.querySelectorAll('.conversation-row')).find(row => row.textContent.includes(" + JSON.stringify(name) + "))?.click()");
+    const hasDM = (browser, name) => browser.run("Array.from(document.querySelectorAll('.conversation-row')).filter(row => row.textContent.includes(" + JSON.stringify(name) + ")).length");
+    const pickC = async () => {
+      await a.run("document.querySelector('[aria-label=\"New direct message\"]').click()");
+      await until(() => a.run("Boolean(document.querySelector('dialog[open] input'))"), "DM finder opens");
+      await a.run("const input = document.querySelector('dialog[open] input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'Employee C'); input.dispatchEvent(new Event('input',{bubbles:true}))");
+      await until(() => a.run("Array.from(document.querySelectorAll('dialog[open] button')).some(button=>button.textContent.includes('Employee C'))"), "display name search");
+      await a.run("Array.from(document.querySelectorAll('dialog[open] button')).find(button=>button.textContent.includes('Employee C')).click()");
+      await until(() => a.run("document.querySelector('.chat-title h1')?.textContent === 'Employee C' && !document.querySelector('dialog[open]')"), "new DM selected");
+    };
+    await pickC();
+    await until(async () => await hasDM(c, "Employee A") === 1, "DM appears for the other employee");
+    await chooseDM(c, "Employee A");
+    await renderedConversation(c, "Employee A");
+    const toC = "A to C after directory discovery";
+    const toA = "C to A after directory discovery";
+    await send(a, toC, true);
+    await until(() => c.shows(toC), "new DM delivers to Employee C");
+    await send(c, toA, true);
+    await until(() => a.shows(toA), "new DM replies to Employee A");
+    for (const [client, peer] of [[a, "Employee C"], [c, "Employee A"]]) {
+      const previousDocument = await client.run("performance.timeOrigin");
+      await client.go("/workspace");
+      await until(async () => await client.run("performance.timeOrigin") !== previousDocument, "fresh DM document");
+      await until(async () => await hasDM(client, peer) === 1, "new DM survives reload");
+      await chooseDM(client, peer);
+      await until(async () => await client.shows(toC) && await client.shows(toA), "both DM messages persist");
+    }
+    await pickC();
+    assert.equal(await hasDM(a, "Employee C"), 1);
+    assert.equal(await hasDM(c, "Employee A"), 1);
+
+    await a.run("(" + (() => {
+      window.testScreenTracks = [];
+      window.testCancelShare = true;
+      navigator.mediaDevices.getDisplayMedia = async () => {
+        if (window.testCancelShare) throw new DOMException("Cancelled", "NotAllowedError");
+        const canvas = document.createElement("canvas");
+        canvas.width = 640;
+        canvas.height = 360;
+        const stream = canvas.captureStream(12);
+        const track = stream.getVideoTracks()[0];
+        window.testScreenTracks.push(track);
+        const ctx = canvas.getContext("2d");
+        let frame = 0;
+        const tick = setInterval(() => {
+          if (track.readyState === "ended") return clearInterval(tick);
+          ctx.fillStyle = frame++ % 2 === 0 ? "#29bce5" : "#191e23";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+        }, 70);
+        return stream;
+      };
+    }).toString() + ")()");
+    const screenVisible = client => client.run("Array.from(document.querySelectorAll('.screen-presentations video')).some(video=>video.videoWidth>0 && video.currentTime>0)");
+    const screenGone = client => client.run("!document.querySelector('.screen-presentations video')");
+    const connected = client => client.run("document.querySelector('.call-caption [role=status]')?.textContent.startsWith('Connected')");
+    await a.run("document.querySelector('[aria-label=\"Start video call\"]').click()");
+    await until(() => c.run("Array.from(document.querySelectorAll('button')).some(button=>button.textContent.trim()==='Accept')"), "video invitation in new DM");
+    await a.run("document.querySelector('.call-camera-choice input:checked')?.click()");
+    await c.click("Accept");
+    await until(() => connected(a), "A is connected to the new DM call");
+    await until(() => connected(c), "C is connected to the new DM call");
+    await a.click("Share screen");
+    await until(() => a.run("Boolean(document.querySelector('.screen-share-status'))"), "capture cancelled");
+    assert.equal(await connected(a), true);
+    await a.run("window.testCancelShare = false");
+    await a.click("Share screen");
+    await until(() => screenVisible(c), "synthetic screen video plays in direct call");
+    await until(() => c.shows("Employee A is sharing their screen"), "direct presenter is named");
+    const signalingConnections = await a.run("window.workspaceTestMediaSockets.length");
+    await a.run("window.workspaceTestMediaSockets.at(-1).close(4000, 'test reconnect')");
+    await until(() => a.run("window.workspaceTestMediaSockets.length > " + signalingConnections), "LiveKit signaling reconnects");
+    await until(() => connected(a), "presenter stays in the call after reconnect");
+    await until(() => screenVisible(c), "screen plays after LiveKit reconnect");
+    assert.equal(await a.run("window.testScreenTracks.length"), 1);
+    await a.click("Back to messages");
+    await a.click("Return to call");
+    assert.equal(await screenVisible(c), true);
+    await a.click("Stop sharing");
+    await until(() => screenGone(c), "direct screen is unpublished");
+    assert.equal(await connected(c), true);
+    await a.run("document.querySelector('[aria-label=\"End call\"]').click()");
+    await until(() => c.run("!document.querySelector('.call-overlay')"), "new DM call ends");
+    assert.equal(await a.run("window.testScreenTracks.every(track=>track.readyState==='ended')"), true);
+    console.log("Directory search, DM creation/reuse, persisted messages, and direct screen publication passed.");
     await a.click("Create channel");
     await until(() => a.run("Boolean(document.querySelector('dialog[open] input[name=name]'))"), "real channel creation dialog");
     await a.run("document.querySelector('dialog[open] input[name=name]').value = '#Engineering'; document.querySelector('dialog[open] textarea').value = 'Engineering coordination'; document.querySelector('dialog[open] form').requestSubmit()");
@@ -467,6 +552,13 @@ try {
       await until(() => browser.run("Array.from(document.querySelectorAll('.meeting-tile video')).filter(v=>v.videoWidth>0 && v.currentTime>0).length===3"), "three camera tracks render");
       await until(() => browser.run("Array.from(document.querySelectorAll('.meeting-overlay audio')).some(x=>x.currentTime>0 && x.srcObject?.getAudioTracks().some(t=>t.readyState==='live'))"), "remote meeting audio");
     }
+    await a.click("Share screen");
+    await Promise.all([b,c].map(client => until(() => screenVisible(client), "group screen video plays")));
+    await Promise.all([b,c].map(client => until(() => client.shows("Employee A is sharing their screen"), "group presenter is named")));
+    await a.run("const track=window.testScreenTracks.at(-1); track.stop(); track.dispatchEvent(new Event('ended'))");
+    await Promise.all([a,b,c].map(client => until(() => screenGone(client), "native-ended screen disappears")));
+    await a.click("Share screen");
+    await Promise.all([b,c].map(client => until(() => screenVisible(client), "group screen restarts")));
     const firstMeeting = (await readMeeting(a)).meeting.id;
     const control = (browser, label) => browser.run("document.querySelector('.meeting-overlay [aria-label=\"" + label + "\"]:not(:disabled)')?.click()");
     await control(b, "Mute microphone");
@@ -483,6 +575,7 @@ try {
     await a.click("End meeting");
     for (const browser of [a,c]) await until(() => browser.run("!document.querySelector('.meeting-overlay')"), "host ends the room");
     assert.equal((await readMeeting(a)).meeting, null);
+    assert.equal(await a.run("window.testScreenTracks.every(track=>track.readyState==='ended')"), true);
     assert.equal(await c.run("fetch('/api/v1/meetings/" + firstMeeting + "/token', {method:'POST'}).then(r=>r.status)"), 409);
     // Reuse the original SDK signaling address in the fixture browser only. Keep its token out of output.
     assert.equal(await a.run("new Promise(resolve=>{ const ws=new WebSocket(window.previousMeetingSocket); ws.onerror=()=>resolve(true); ws.onopen=()=>{ws.close();resolve(false)}; })"), true);

@@ -127,3 +127,20 @@ test("demo fixture state is independent of the authenticated transport", () => {
   assert.equal(entry.id, "local-1");
   assert.equal(entry.author.id, "you");
 });
+
+test("directory search uses the scoped same-origin API and validates employee rows", async () => {
+  const { calls, client } = mockHttp(Response.json({ employees: [member] }),
+    Response.json({ employees: [] }), Response.json({ employees: [{ id: employeeId }] }));
+  const api = createApiWorkspace(workspaceId, client);
+  const signal = new AbortController().signal;
+  const people = await api.employees("Avery & Alex", signal);
+  const url = new URL(calls[0].url, "https://workspace.example.test");
+  assert.equal(url.pathname, "/api/v1/employees");
+  assert.equal(url.searchParams.get("workspace_id"), workspaceId);
+  assert.equal(url.searchParams.get("q"), "Avery & Alex");
+  assert.equal(calls[0].options.credentials, "same-origin");
+  assert.equal(calls[0].options.signal, signal);
+  assert.deepEqual(people.map(person => [person.id, person.name]), [[employeeId, "Avery Sample"]]);
+  assert.deepEqual(await api.employees(""), []);
+  await assert.rejects(api.employees("broken"));
+});

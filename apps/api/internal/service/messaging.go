@@ -68,6 +68,7 @@ type MessagePage struct {
 }
 
 type MessagingStore interface {
+	ListEmployees(ctx context.Context, employeeID, workspaceID, term string) ([]Member, error)
 	ListConversations(ctx context.Context, employeeID, workspaceID string) ([]Conversation, error)
 	CreateConversation(ctx context.Context, employeeID string, input ConversationInput) (Conversation, bool, error)
 	ListMembers(ctx context.Context, employeeID, conversationID string) ([]Member, error)
@@ -76,8 +77,9 @@ type MessagingStore interface {
 }
 
 type Messaging struct {
-	Store     MessagingStore
-	Publisher MessagePublisher
+	Store              MessagingStore
+	Publisher          MessagePublisher
+	NotifyConversation func(string)
 }
 
 // MessagePublisher receives only newly created, committed messages.
@@ -99,11 +101,27 @@ func (s Messaging) ListConversations(ctx context.Context, employeeID, workspaceI
 	return s.Store.ListConversations(ctx, employeeID, strings.ToLower(workspaceID))
 }
 
+func (s Messaging) ListEmployees(ctx context.Context, employee, workspace, term string) ([]Member, error) {
+	if !idPattern.MatchString(workspace) {
+		return nil, InputError("workspace_id must be a UUID")
+	}
+	term = strings.TrimSpace(term)
+	if !utf8.ValidString(term) || utf8.RuneCountInString(term) > 100 || strings.ContainsRune(term, 0) {
+		return nil, InputError("search must contain at most 100 characters")
+	}
+	return s.Store.ListEmployees(ctx, employee, strings.ToLower(workspace), term)
+}
+
 func (s Messaging) CreateConversation(ctx context.Context, employeeID string, input ConversationInput) (Conversation, bool, error) {
 	if err := validateConversation(employeeID, &input); err != nil {
 		return Conversation{}, false, err
 	}
-	return s.Store.CreateConversation(ctx, employeeID, input)
+	conversation, created, err := s.Store.CreateConversation(ctx, employeeID, input)
+	if err == nil && created && input.Kind == "dm" && s.NotifyConversation != nil {
+		s.NotifyConversation(employeeID)
+		s.NotifyConversation(input.PeerID)
+	}
+	return conversation, created, err
 }
 
 func validateConversation(employeeID string, input *ConversationInput) error {

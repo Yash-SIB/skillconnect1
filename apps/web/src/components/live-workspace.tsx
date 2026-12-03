@@ -11,6 +11,7 @@ import { mayRetrySend, type Resource } from "@/lib/workspace/resource";
 import { prepareMessage } from "@/lib/workspace/sending";
 import { createWorkspaceSocket, type SocketStatus } from "@/lib/workspace/socket";
 import { ChatHeader, MessageList } from "./chat";
+import { DirectMessagePicker } from "./direct-message-picker";
 import { CallSurface, useCalls } from "./direct-call";
 import { ChannelDirectory, ChannelMemberControls } from "./channel-tools";
 import { MeetingActions, MeetingSurface, useChannelMeeting } from "./channel-meeting";
@@ -61,6 +62,7 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
   const [items, setItems] = useState<Resource<ApiConversation[]>>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
   const [selected, setSelected] = useState("");
+  const [dmPicker, setDmPicker] = useState(false);
   const [channelPanel, setChannelPanel] = useState<"create" | "browse">();
   const [people, setPeople] = useState<Record<string, ReadonlyMap<string, Person>>>({});
   const [expired, setExpired] = useState(false);
@@ -208,7 +210,7 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
         signOut={signOut} signOutError={signOutError}
         navigation={{ expanded: mobileOpen, toggle: toggleMobile }} navigationButtonRef={toggle} />
       <NavigationRail home={goHome} sidebar={{ expanded: !desktopCollapsed, toggle: () => setDesktopCollapsed(value => !value) }} />
-      <WorkspaceSidebar conversations={conversations} activeId={conversation?.id ?? ""} choose={choose} channelActions={{create: () => setChannelPanel("create"), browse: () => setChannelPanel("browse"), inProgress: meetings.activeChannels}} live ready={items.status === "ready"}
+      <WorkspaceSidebar conversations={conversations} activeId={conversation?.id ?? ""} choose={choose} newDirectMessage={() => setDmPicker(true)} channelActions={{create: () => setChannelPanel("create"), browse: () => setChannelPanel("browse"), inProgress: meetings.activeChannels}} live ready={items.status === "ready"}
         hidden={desktopCollapsed && !mobileOpen} mobileOpen={mobileOpen} closeMobile={closeNavigation} closeButtonRef={closeButton} />
       {conversation ? <LiveConversation key={conversation.id} conversation={conversation} adapter={adapter}
         title={title} people={people[conversation.id] ?? emptyPeople}
@@ -226,6 +228,16 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
         </main>}
       {channelPanel && <ChannelDirectory mode={channelPanel} adapter={adapter} close={() => setChannelPanel(undefined)}
         select={id => { setChannelPanel(undefined); choose(id); refreshConversations(); }} failure={checkSession} />}
+      {dmPicker && <DirectMessagePicker adapter={adapter} close={() => setDmPicker(false)} failure={checkSession}
+        select={(dm, person) => {
+          setDmNames(current => new Map(current).set(person.id, person));
+          setItems(current => ({ status: "ready", value: [
+            dm, ...(current.status === "ready" ? current.value.filter(item => item.id !== dm.id) : []),
+          ] }));
+          setDmPicker(false);
+          choose(dm.id);
+          refreshConversations();
+        }} />}
       <CallSurface calls={calls} mediaBusy={Boolean(meetings.joined) || meetings.busy} />
       <MeetingSurface meetings={meetings} adapter={adapter} failure={checkSession} />
     </div>

@@ -90,7 +90,7 @@ func (h *Handler) IssueMeeting(w http.ResponseWriter, employee, name, id string,
 }
 
 func (h *Handler) issueRoom(w http.ResponseWriter, employee, name, room string, capacity int, camera bool) {
-	sources := []string{"microphone"}
+	sources := []string{"microphone", "screen_share"}
 	if camera {
 		sources = append(sources, "camera")
 	}

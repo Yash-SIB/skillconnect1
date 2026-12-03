@@ -94,7 +94,7 @@ func TestTokenAuthorization(t *testing.T) {
 			}
 			claims := token.Claims.(jwt.MapClaims)
 			video := claims["video"].(map[string]any)
-			if video["room"] != "skillconnect-dm-"+conversation || video["roomJoin"] != true || video["canPublishData"] != false || len(video["canPublishSources"].([]any)) != 2 {
+			if video["room"] != "skillconnect-dm-"+conversation || video["roomJoin"] != true || video["canPublishData"] != false || len(video["canPublishSources"].([]any)) != 3 || video["canPublishSources"].([]any)[1] != "screen_share" || video["canPublishSources"].([]any)[2] != "camera" {
 				t.Fatal("invalid media scope")
 			}
 			if _, err := parse(now.Add(lifetime)); !errors.Is(err, jwt.ErrTokenExpired) {

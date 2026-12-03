@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -43,7 +44,7 @@ type loginSession struct {
 
 type Gateway struct {
 	accounts map[string]account
-	active   func(context.Context, string) bool
+	active   func(context.Context, string) (bool, error)
 	origin   string
 	host     string
 	proxy    *httputil.ReverseProxy
@@ -68,12 +69,12 @@ func New(pool *pgxpool.Pool, address string) (*Gateway, error) {
 	g := &Gateway{
 		accounts: make(map[string]account), sessions: make(map[string]loginSession),
 		host: address, origin: "http://" + address,
-		active: func(ctx context.Context, id string) bool {
+		active: func(ctx context.Context, id string) (bool, error) {
 			ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 			defer cancel()
 			var present bool
 			err := pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM public.users u JOIN public.workspace_members w ON w.user_id=u.id WHERE u.id=$1 AND w.workspace_id=$2 AND u.disabled_at IS NULL AND w.removed_at IS NULL)", id, Workspace).Scan(&present)
-			return err == nil && present
+			return present, err
 		},
 	}
 	hashes := make(map[[32]byte]bool)
@@ -142,7 +143,10 @@ func (g *Gateway) Verify(ctx context.Context, token string) (auth.Principal, err
 		}
 	}
 	g.mu.Unlock()
-	if matched.expires.Before(time.Now()) || !g.active(ctx, matched.principal.EmployeeID) {
+	if matched.expires.Before(time.Now()) {
+		return auth.Principal{}, errDenied
+	}
+	if active, err := g.active(ctx, matched.principal.EmployeeID); err != nil || !active {
 		return auth.Principal{}, errDenied
 	}
 	return matched.principal, nil
@@ -190,7 +194,24 @@ func (g *Gateway) login(w http.ResponseWriter, r *http.Request) {
 	raw, err := base64.RawURLEncoding.Strict().DecodeString(body.Key)
 	digest := sha256.Sum256(raw)
 	match := subtle.ConstantTimeCompare(digest[:], entry.hash[:])
-	if err != nil || len(raw) != 32 || len(body.Key) != 43 || !known || match != 1 || !g.active(r.Context(), entry.id) {
+	var stage string
+	switch {
+	case err != nil || len(raw) != 32 || len(body.Key) != 43:
+		stage = "key_format"
+	case !known:
+		stage = "account_not_configured"
+	case match != 1:
+		stage = "key_mismatch"
+	default:
+		active, lookupErr := g.active(r.Context(), entry.id)
+		if lookupErr != nil {
+			stage = "membership_lookup_failed"
+		} else if !active {
+			stage = "membership_inactive"
+		}
+	}
+	if stage != "" {
+		log.Printf("mvp login denied stage=%s", stage)
 		jsonResponse(w, 401, map[string]string{"error": "Sign-in failed."})
 		return
 	}

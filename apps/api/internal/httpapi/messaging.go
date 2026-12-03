@@ -30,11 +30,21 @@ func (h messagingHandler) register(mux *http.ServeMux, verifier auth.Verifier) {
 			next(w, r, principal.EmployeeID)
 		}))
 	}
+	mux.Handle("GET /api/v1/employees", protect(h.listEmployees))
 	mux.Handle("GET /api/v1/conversations", protect(h.listConversations))
 	mux.Handle("POST /api/v1/conversations", protect(h.createConversation))
 	mux.Handle("GET /api/v1/conversations/{id}/members", protect(h.listMembers))
 	mux.Handle("GET /api/v1/conversations/{id}/messages", protect(h.listMessages))
 	mux.Handle("POST /api/v1/conversations/{id}/messages", protect(h.createMessage))
+}
+
+func (h messagingHandler) listEmployees(w http.ResponseWriter, r *http.Request, employee string) {
+	result, err := h.service.ListEmployees(r.Context(), employee, r.URL.Query().Get("workspace_id"), r.URL.Query().Get("q"))
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string][]service.Member{"employees": result})
 }
 
 func (h messagingHandler) listConversations(w http.ResponseWriter, r *http.Request, employeeID string) {

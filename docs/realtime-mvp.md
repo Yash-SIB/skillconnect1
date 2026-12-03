@@ -63,3 +63,71 @@ After the two-session messaging demo, add a server-side LiveKit token endpoint t
 For one-to-one voice and video, follow the [local calling runbook](local-calling.md).
 
 For authenticated channel creation, member management, and the third test account, see [local group meetings](channel-meetings.md).
+
+## Start a direct message
+
+Choose the plus button next to **Direct messages**, search an eligible coworker by display name, and select their name. SkillConnect opens the existing conversation for the pair or creates it. The other employee’s sidebar refreshes over the existing workspace WebSocket. When a workspace has more than 40 eligible employees, use search to narrow the result.
+
+To verify locally, follow the [three-browser setup](channel-meetings.md#start-the-services) for Chrome, Edge, and Brave. As Employee A, find Employee C and verify that the DM appears for both employees. Exchange messages, reload both browsers to check persistence, start a call from the new conversation, and select C from the picker again to verify that the DM is reused.
+
+## Diagnose a local sign-in 401
+
+Open the gateway at **http://127.0.0.1:8080/login**. Next.js also serves the form on port 3000, but the login endpoint lives on the Go gateway. Its same-origin POST expects JSON fields `account` and `key` and requires no existing cookie. Use the exact account name `employee-a`, `employee-b`, or `employee-c`. Employee C needs the optional `MVP_EMPLOYEE_C_KEY_HASH`.
+
+The gateway reads the three PowerShell environment variables when the Go process starts. Set them in the shell that runs `go run ./cmd/server`. A key is 32 random bytes encoded as 43 unpadded base64url characters. Each environment variable is the 64-character hexadecimal SHA-256 digest of the **decoded bytes**. The login form needs the matching raw key. Hashing the printable key string yields a different digest.
+
+After rebuilding or restarting Go with the intended hash variables, submit a single login attempt and check the Go console for `mvp login denied stage=...`. The HTTP 401 remains generic. The stage log contains no submitted input, database error text, or credentials.
+
+| Stage | What to check |
+| --- | --- |
+| `key_format` | Use the original generated key. Check for whitespace, padding, or a hash pasted into the key field. |
+| `account_not_configured` | Check the exact account name and whether that account's hash was present when Go started. |
+| `key_mismatch` | Compare the submitted key with the expected hash locally. Check for keys swapped between accounts, stale starter-shell variables, or hashing the encoded text. |
+| `membership_inactive` | Run the read-only query below. Confirm the matching fixture has active membership in the expected workspace. |
+| `membership_lookup_failed` | Check PostgreSQL availability and run the read-only query as the same role and against the same database endpoint configured in Go. |
+
+In the Go launcher shell, this checks only which hash variables are present and whether their formatting is valid. It prints no values.
+
+```powershell
+'A','B','C' | ForEach-Object {
+    $name = "MVP_EMPLOYEE_$($_)_KEY_HASH"
+    $value = [Environment]::GetEnvironmentVariable($name, 'Process')
+    [pscustomobject]@{ Variable = $name; Configured = [bool]$value; ValidHex = ($value -match '\A[0-9a-fA-F]{64}\z') }
+}
+```
+
+If the provisioned array is still available as `$accounts` in that shell, compare it with the startup environment without printing its contents. The result contains only account letters and booleans.
+
+```powershell
+$compare = "const f=require('node:fs'),c=require('node:crypto');const accounts=JSON.parse(f.readFileSync(0,'utf8'));for(const [i,label] of Array.from('ABC').entries()){const key=accounts[i]?.key??'';const raw=Buffer.from(key,'base64url');const valid=raw.length===32&&raw.toString('base64url')===key;const hash=process.env['MVP_EMPLOYEE_'+label+'_KEY_HASH'];console.log(label+' keyFormat='+valid+' hashMatches='+(valid&&c.createHash('sha256').update(raw).digest('hex')===hash?.toLowerCase()));}"
+ConvertTo-Json -InputObject $accounts -Compress | node -e $compare
+```
+
+In PowerShell, replace `postgres` if `DATABASE_URL` uses a different role and use the port from that URL. `psql` prompts for the password directly.
+
+```powershell
+& 'C:\Program Files\PostgreSQL\18\bin\psql.exe' -X -W -h 127.0.0.1 -p 5432 -U postgres -d skillconnect_mvp
+```
+
+Run the following in `psql`. It reports only fixture identifiers and eligibility flags.
+
+```sql
+BEGIN READ ONLY;
+SELECT current_database(), inet_server_addr(), inet_server_port();
+WITH expected(account) AS (VALUES ('employee-a'), ('employee-b'), ('employee-c'))
+SELECT e.account,
+       count(u.id) AS matching_users,
+       count(w.user_id) FILTER (WHERE u.oidc_subject IS NULL) AS local_workspace_rows,
+       count(w.user_id) FILTER (
+           WHERE u.oidc_subject IS NULL AND u.disabled_at IS NULL AND w.removed_at IS NULL
+       ) AS active_local_workspace_rows
+FROM expected e
+LEFT JOIN public.users u ON lower(u.email) = e.account || '@example.test'
+LEFT JOIN public.workspace_members w
+       ON w.user_id = u.id AND w.workspace_id = 'f0000000-0000-4000-8000-000000000001'
+GROUP BY e.account
+ORDER BY e.account;
+COMMIT;
+```
+
+An active fixture reports one matching user, one local workspace row, and one active local workspace row. This query makes no changes. Success responds with HTTP 200 and a host-only `skillconnect-mvp` cookie with `HttpOnly`, `SameSite=Strict`, and `Path=/`. On this loopback HTTP gateway the cookie is intentionally configured for local HTTP. Workspace navigation should load authorized conversations. Sign out and confirm `GET /api/mvp/session` returns 401 and reopening `/workspace` shows the login-required view.
