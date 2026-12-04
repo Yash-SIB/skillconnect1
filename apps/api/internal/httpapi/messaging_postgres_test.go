@@ -31,6 +31,8 @@ func TestMessagingPostgres(t *testing.T) {
 	testdb.Exec(t, ctx, pool, `INSERT INTO workspace_members (workspace_id, user_id) VALUES ($1, $3), ($1, $4), ($2, $5)`, mainWorkspace, otherWorkspace, alex, blair, casey)
 
 	router := httpapi.NewRouter(service.Health{}, service.Messaging{Store: repository.Messaging{Pool: pool}}, trustedTestVerifier{}, nil)
+	testdb.Exec(t, ctx, pool, `INSERT INTO rbac_assignments(workspace_id,user_id,role_id)
+        SELECT workspace_id,$2,id FROM rbac_roles WHERE workspace_id=$1 AND system_key='workspace_owner'`, mainWorkspace, alex)
 	const route = "/api/v1/conversations"
 	call := func(method, path, employee, body string, status int) *httptest.ResponseRecorder {
 		t.Helper()

@@ -33,6 +33,30 @@ func (l lookup) CallParticipant(ctx context.Context, id, dm string) (string, err
 	return l(ctx, id, dm)
 }
 
+func (l lookup) ScreenShareAllowed(context.Context, string, string) (bool, error) { return true, nil }
+
+func TestVoiceGrantCanExcludeScreen(t *testing.T) {
+	h := &Handler{endpoint: "ws://127.0.0.1:7880", key: "fixture", secret: []byte("fixture-signing-key"), now: time.Now}
+	w := httptest.NewRecorder()
+	h.IssueMeeting(w, employee, "Employee A", conversation, false, false)
+	var response struct {
+		Token  string `json:"token"`
+		Screen bool   `json:"can_share_screen"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || response.Screen {
+		t.Fatal("unexpected connection response")
+	}
+	token, err := jwt.Parse(response.Token, func(*jwt.Token) (any, error) { return h.secret, nil }, jwt.WithValidMethods([]string{"HS256"}))
+	if err != nil || !token.Valid {
+		t.Fatal("invalid test grant")
+	}
+	video := token.Claims.(jwt.MapClaims)["video"].(map[string]any)
+	sources := video["canPublishSources"].([]any)
+	if len(sources) != 1 || sources[0] != "microphone" {
+		t.Fatal("unauthorized track source in voice grant")
+	}
+}
+
 func TestTokenAuthorization(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	for _, tc := range []struct {
@@ -77,15 +101,19 @@ func TestTokenAuthorization(t *testing.T) {
 				}
 				return
 			}
-			var response map[string]string
-			if json.Unmarshal(w.Body.Bytes(), &response) != nil || response["url"] != handler.endpoint || len(response) != 2 {
+			var response struct {
+				URL    string `json:"url"`
+				Token  string `json:"token"`
+				Screen bool   `json:"can_share_screen"`
+			}
+			if json.Unmarshal(w.Body.Bytes(), &response) != nil || response.URL != handler.endpoint || !response.Screen {
 				t.Fatal("invalid connection response")
 			}
 			if strings.Contains(w.Body.String(), string(secret)) {
 				t.Fatal("signing secret exposed")
 			}
 			parse := func(at time.Time) (*jwt.Token, error) {
-				return jwt.Parse(response["token"], func(*jwt.Token) (any, error) { return secret, nil },
+				return jwt.Parse(response.Token, func(*jwt.Token) (any, error) { return secret, nil },
 					jwt.WithValidMethods([]string{"HS256"}), jwt.WithTimeFunc(func() time.Time { return at }), jwt.WithIssuer(handler.key), jwt.WithSubject(employee), jwt.WithExpirationRequired())
 			}
 			token, err := parse(now)

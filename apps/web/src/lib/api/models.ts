@@ -1,10 +1,11 @@
 export type ChannelVisibility = "public" | "private";
 export type ConversationRequest = { workspace_id: string } & (
-  | { kind: "channel"; name: string; visibility: ChannelVisibility; description?: string }
+  | { kind: "channel"; name: string; visibility: ChannelVisibility; description?: string; department_id?: string }
   | { kind: "dm"; peer_id: string }
 );
 export type ApiConversation = ConversationRequest & { id: string; created_at: string };
-export type ApiMember = { id: string; display_name: string };
+export type MemberRoleBadge = { name: string; color: string };
+export type ApiMember = { id: string; display_name: string; roles?: MemberRoleBadge[] };
 export type ApiMessage = {
   id: string;
   conversation_id: string;

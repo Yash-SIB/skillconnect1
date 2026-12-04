@@ -223,6 +223,10 @@ func (h *Hub) NotifyChannel(employee string) {
 	h.notifyEmployee(employee, "channel.changed")
 }
 
+func (h *Hub) NotifyPermission(employee string) {
+	h.notifyEmployee(employee, "permissions.updated")
+}
+
 func (h *Hub) NotifyConversation(employee string) {
 	h.notifyEmployee(employee, "conversation.changed")
 }

@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { verifyAdministration, verifyAdminRevocation, verifyNoAdmin } from "./admin-ui.integration.mjs";
 
 const origin = process.env.MVP_TEST_ORIGIN ?? "http://127.0.0.1:8080";
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
@@ -18,7 +19,9 @@ if (thirdKey) assert.match(thirdKey, /^[A-Za-z0-9_-]{43}$/);
 const db = new URL(process.env.TEST_DATABASE_URL ?? "invalid:");
 assert.ok(binary && keys.every((key) => /^[A-Za-z0-9_-]{43}$/.test(key)));
 assert.equal(db.hostname, "127.0.0.1");
-assert.equal(db.pathname, "/skillconnect_mvp");
+const adminOnly = process.env.MVP_TEST_ADMIN_UI === "true";
+assert.equal(db.pathname, adminOnly ? "/skillconnect_rbac_test" : "/skillconnect_mvp");
+if (adminOnly) assert.ok(process.env.MVP_TEST_ORIGIN && new URL(origin).port !== "8080", "use a separate test gateway port");
 
 const children = [];
 async function until(check, label) {
@@ -47,9 +50,13 @@ async function browser(executable) {
   const pending = new Map();
   let callSignals = 0;
   let meetingSignals = 0;
+  let duplicateKeyWarnings = 0;
+  let clientErrors = 0;
   socket.onmessage = ({ data }) => {
     const response = JSON.parse(data);
     pending.get(response.id)?.(response);
+    if (response.method === "Runtime.exceptionThrown" || (response.method === "Runtime.consoleAPICalled" && response.params.type === "error")) clientErrors++;
+    if (response.method === "Runtime.consoleAPICalled" && response.params.args.some(arg => typeof arg.value === "string" && arg.value.includes("two children with the same key"))) duplicateKeyWarnings++;
     if (response.method === "Network.webSocketFrameReceived" &&
         response.params.response.payloadData.includes('"type":"meeting.changed"')) meetingSignals++;
     if (response.method === "Network.webSocketFrameReceived" &&
@@ -78,6 +85,7 @@ async function browser(executable) {
   const click = (text) => run("Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim().includes(" +
     JSON.stringify(text) + "))?.click(); true");
   await call("Page.enable");
+  await call("Runtime.enable");
   await call("Network.enable");
   await call("Page.addScriptToEvaluateOnNewDocument", { source: "(" + (() => {
     if (window.workspaceTestSockets) return;
@@ -99,7 +107,7 @@ async function browser(executable) {
       }
     };
   }).toString() + ")()", runImmediately: true });
-  return { run, go, shows, click, call, callSignals: () => callSignals, meetingSignals: () => meetingSignals, close: () => socket.close() };
+  return { run, go, shows, click, call, callSignals: () => callSignals, meetingSignals: () => meetingSignals, duplicateKeyWarnings: () => duplicateKeyWarnings, clientErrors: () => clientErrors, close: () => socket.close() };
 }
 
 async function choose(browser) {
@@ -141,6 +149,7 @@ async function login(browser, account, key, retry = true, selectGeneral = true) 
   if (selectGeneral) await choose(browser);
 }
 async function send(browser, body, enter = false) {
+  await until(() => browser.run("Boolean(document.querySelector('.composer textarea'))"), "authorized message composer");
   await browser.run("(() => { const field = document.querySelector('textarea'); const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; setter.call(field," +
     JSON.stringify(body) + "); field.dispatchEvent(new Event('input',{bubbles:true})); return true; })()");
   await until(() => browser.run("Array.from(document.querySelectorAll('button')).some(b=>b.getAttribute('aria-label')==='Send message' && !b.disabled)"), "send enabled");
@@ -169,7 +178,22 @@ function membership(value) {
 }
 
 let a, b, c;
-try {
+async function runScenarios() {
+  if (adminOnly) {
+    assert.ok(thirdKey, "configure the third fixture employee");
+    a = await browser(binary);
+    b = await browser(edgeBinary ?? binary);
+    c = await browser(process.env.MVP_TEST_BRAVE ?? binary);
+    await login(a, "employee-a", keys[0]);
+    await login(b, "employee-b", keys[1]);
+    await verifyAdminRevocation(a, b, until, employeeB);
+    await verifyAdministration(a, until);
+    await verifyAdminRevocation(a, b, until, employeeB, true);
+    await login(c, "employee-c", thirdKey, true, false);
+    await verifyNoAdmin(c);
+    console.log("Role revocation closed the open administration panel and the Intern role was denied by Go.");
+    return;
+  }
   const forged = await fetch(origin + "/api/v1/conversations/" + channel + "/messages", {
     headers: { Authorization: "Bearer caller-selected-identity" },
   });
@@ -406,9 +430,17 @@ try {
   if (thirdKey) {
     c = await browser(process.env.MVP_TEST_BRAVE ?? binary);
     await login(c, "employee-c", thirdKey, true, false);
+    await until(() => a.run("Boolean(document.querySelector('.rail button[aria-label=\"Workspace Administration\"]'))"), "owner administration control");
+    await a.run("document.querySelector('.rail button[aria-label=\"Workspace Administration\"]').click()");
+    await until(() => a.run("Array.from(document.querySelectorAll('#workspace-administration option')).some(option=>option.textContent.includes('Workspace Owner'))"), "owner reads role definitions");
+    await a.click("Back to workspace");
+    assert.equal(await c.run("Boolean(document.querySelector('.rail button[aria-label=\"Workspace Administration\"]'))"),false);
+    assert.equal(await c.run("fetch('/api/v1/roles?workspace_id=f0000000-0000-4000-8000-000000000001').then(response=>response.status)"),403);
+    console.log("Owner administration and Intern denial passed.");
     const chooseDM = (browser, name) => browser.run("Array.from(document.querySelectorAll('.conversation-row')).find(row => row.textContent.includes(" + JSON.stringify(name) + "))?.click()");
     const hasDM = (browser, name) => browser.run("Array.from(document.querySelectorAll('.conversation-row')).filter(row => row.textContent.includes(" + JSON.stringify(name) + ")).length");
     const pickC = async () => {
+      await until(() => a.run("Boolean(document.querySelector('[aria-label=\"New direct message\"]'))"), "authorized DM picker");
       await a.run("document.querySelector('[aria-label=\"New direct message\"]').click()");
       await until(() => a.run("Boolean(document.querySelector('dialog[open] input'))"), "DM finder opens");
       await a.run("const input = document.querySelector('dialog[open] input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'Employee C'); input.dispatchEvent(new Event('input',{bubbles:true}))");
@@ -491,6 +523,7 @@ try {
     await until(() => c.run("!document.querySelector('.call-overlay')"), "new DM call ends");
     assert.equal(await a.run("window.testScreenTracks.every(track=>track.readyState==='ended')"), true);
     console.log("Directory search, DM creation/reuse, persisted messages, and direct screen publication passed.");
+    await until(() => a.run("Array.from(document.querySelectorAll('button')).some(button => button.textContent.trim() === 'Create channel')"), "authorized create control");
     await a.click("Create channel");
     await until(() => a.run("Boolean(document.querySelector('dialog[open] input[name=name]'))"), "real channel creation dialog");
     await a.run("document.querySelector('dialog[open] input[name=name]').value = '#Engineering'; document.querySelector('dialog[open] textarea').value = 'Engineering coordination'; document.querySelector('dialog[open] form').requestSubmit()");
@@ -585,9 +618,26 @@ try {
     await until(() => a.shows("voice meeting"), "separate voice meeting");
     const secondMeeting = (await readMeeting(a)).meeting.id;
     assert.notEqual(firstMeeting, secondMeeting);
-    await a.click("End meeting");
-    await until(() => a.run("!document.querySelector('.meeting-overlay')"), "second meeting ends");
-    console.log("Three distinct employees created a private channel, shared a live message, and joined, left and ended one real LiveKit video meeting. A second meeting used a new room.");
+    await until(() => b.shows("Meeting in progress"), "second meeting appears for B");
+    await b.click("Join meeting");
+    await until(async () => (await seen(b)).length === 2, "B admitted before revocation");
+    await b.run("window.revokedMeetingSocket = window.workspaceTestMediaSockets.at(-1).url; true");
+    const policyStatus = await a.run("(" + (async () => {
+      const query = "?workspace_id=f0000000-0000-4000-8000-000000000001";
+      const conversations = await fetch("/api/v1/conversations" + query).then(r=>r.json());
+      const channel = conversations.conversations.find(item=>item.name==="engineering");
+      const roles = await fetch("/api/v1/roles"+query).then(r=>r.json());
+      const route = "/api/v1/channels/"+channel.id+"/permissions"+query;
+      const policy = await fetch(route).then(r=>r.json());
+      policy.required_roles = roles.filter(role=>role.name==="Workspace Owner" || role.name==="Intern").map(role=>role.id);
+      return fetch(route,{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(policy)}).then(r=>r.status);
+    }).toString()+")()");
+    assert.equal(policyStatus,204);
+    assert.equal(await b.run("fetch('/api/v1/meetings/"+secondMeeting+"/token',{method:'POST'}).then(r=>r.status)"),404);
+    await until(() => b.run("!Array.from(document.querySelectorAll('.conversation-row')).some(row=>row.textContent.includes('engineering'))"), "revoked B loses channel navigation");
+    for (const client of [a,b]) await until(() => client.run("!document.querySelector('.meeting-overlay')"), "policy retires the shared room");
+    await until(() => b.run("new Promise(resolve=>{ const ws=new WebSocket(window.revokedMeetingSocket); ws.onerror=()=>resolve(true); ws.onopen=()=>{ws.close();resolve(false)}; })"), "old admission denied after SFU closure");
+    console.log("Three employees passed group screen sharing. Confidentiality changes retired the next LiveKit room and denied old admission.");
   }
 
   membership("now()");
@@ -606,6 +656,10 @@ try {
   await b.go("/");
   await until(() => b.shows("Demo preview"), "root preview label");
   console.log("Two isolated Chromium sessions passed bidirectional live delivery, persisted history, nonmember read/write denial, and post-logout REST and socket denial.");
+}
+
+try {
+  await runScenarios();
 } finally {
   a?.close();
   b?.close();

@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"skillconnect/api/internal/authz"
 	"skillconnect/api/internal/service"
 )
 
@@ -28,7 +29,7 @@ func (r Messaging) ListConversations(ctx context.Context, employeeID, workspaceI
 		rows, err := tx.Query(ctx, `SELECT `+conversationColumns+`
 			FROM conversations c JOIN conversation_members m ON
 				m.workspace_id = c.workspace_id AND m.conversation_id = c.id
-			WHERE m.user_id = $1 AND c.workspace_id = $2 AND m.left_at IS NULL
+			WHERE m.user_id = $1 AND c.workspace_id = $2 AND m.left_at IS NULL AND rbac_conversation_can($1,c.id,'view')
 			ORDER BY c.created_at DESC, c.id DESC`, employeeID, workspaceID)
 		if err != nil {
 			return err
@@ -45,6 +46,26 @@ func (r Messaging) CreateConversation(ctx context.Context, employeeID string, in
 	err := pgx.BeginTxFunc(ctx, r.Pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		if err := requireWorkspaceMember(ctx, tx, employeeID, input.WorkspaceID); err != nil {
 			return err
+		}
+		if err := authz.Lock(ctx, tx, input.WorkspaceID, false); err != nil {
+			return err
+		}
+		scope := authz.Scope{Workspace: input.WorkspaceID, Department: input.DepartmentID}
+		permission := "dm.create"
+		if input.Kind == "channel" {
+			permission = "channel.create"
+		}
+		if err := authz.Require(ctx, tx, employeeID, permission, scope); err != nil {
+			return err
+		}
+		if input.DepartmentID != "" {
+			var exists bool
+			if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM rbac_departments WHERE workspace_id=$1 AND id=$2)", input.WorkspaceID, input.DepartmentID).Scan(&exists); err != nil {
+				return err
+			}
+			if !exists {
+				return service.ErrNotFound
+			}
 		}
 		var id string
 		var err error
@@ -70,10 +91,10 @@ func (r Messaging) CreateConversation(ctx context.Context, employeeID string, in
 func insertChannel(ctx context.Context, tx pgx.Tx, employeeID string, input service.ConversationInput) (string, error) {
 	var id string
 	err := tx.QueryRow(ctx, `
-		INSERT INTO conversations (workspace_id, kind, channel_name, channel_visibility, channel_description, channel_creator)
-		VALUES ($1, 'channel', $2, $3,$4,$5)
+		INSERT INTO conversations (workspace_id, kind, channel_name, channel_visibility, channel_description, channel_creator,department_id)
+		VALUES ($1, 'channel', $2, $3,$4,$5,NULLIF($6,'')::uuid)
 		ON CONFLICT (workspace_id, channel_name) WHERE kind = 'channel' DO NOTHING
-		RETURNING id::text`, input.WorkspaceID, input.Name, input.Visibility, input.Description, employeeID).Scan(&id)
+		RETURNING id::text`, input.WorkspaceID, input.Name, input.Visibility, input.Description, employeeID, input.DepartmentID).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", service.ErrConflict
 	}
@@ -88,6 +109,12 @@ func insertChannel(ctx context.Context, tx pgx.Tx, employeeID string, input serv
 
 func findOrCreateDM(ctx context.Context, tx pgx.Tx, employeeID string, input service.ConversationInput) (string, bool, error) {
 	if err := requireWorkspaceMember(ctx, tx, input.PeerID, input.WorkspaceID); err != nil {
+		if errors.Is(err, service.ErrForbidden) {
+			return "", false, service.ErrNotFound
+		}
+		return "", false, err
+	}
+	if err := authz.Require(ctx, tx, input.PeerID, "dm.read", authz.Scope{Workspace: input.WorkspaceID}); err != nil {
 		if errors.Is(err, service.ErrForbidden) {
 			return "", false, service.ErrNotFound
 		}
@@ -118,17 +145,21 @@ func findOrCreateDM(ctx context.Context, tx pgx.Tx, employeeID string, input ser
 func (r Messaging) ListMembers(ctx context.Context, employeeID, conversationID string) ([]service.Member, error) {
 	var result []service.Member
 	err := pgx.BeginTxFunc(ctx, r.Pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		if err := authz.RequireConversation(ctx, tx, employeeID, conversationID, "channel.member.list"); err != nil {
+			return err
+		}
 		access, err := requireConversationMember(ctx, tx, employeeID, conversationID)
 		if err != nil {
 			return err
 		}
 		rows, err := tx.Query(ctx, `
-			SELECT u.id::text, u.display_name
+			SELECT u.id::text, u.display_name,rbac_badges(u.id,m.workspace_id)
 			FROM conversation_members m
 			JOIN workspace_members wm ON wm.workspace_id = m.workspace_id AND wm.user_id = m.user_id
 			JOIN users u ON u.id = m.user_id
 			WHERE m.workspace_id = $1 AND m.conversation_id = $2 AND m.left_at IS NULL
-			AND wm.removed_at IS NULL AND u.disabled_at IS NULL
+			AND wm.removed_at IS NULL AND NOT wm.rbac_suspended AND u.disabled_at IS NULL
+			AND rbac_conversation_can(u.id,m.conversation_id,'view')
 			ORDER BY u.display_name, u.id`, access.workspaceID, conversationID)
 		if err != nil {
 			return err
@@ -143,7 +174,7 @@ func requireWorkspaceMember(ctx context.Context, tx pgx.Tx, employeeID, workspac
 	var present int
 	err := tx.QueryRow(ctx, `
 		SELECT 1 FROM workspace_members wm JOIN users u ON u.id = wm.user_id
-		WHERE wm.workspace_id = $1 AND wm.user_id = $2 AND wm.removed_at IS NULL AND u.disabled_at IS NULL
+		WHERE wm.workspace_id = $1 AND wm.user_id = $2 AND wm.removed_at IS NULL AND NOT wm.rbac_suspended AND u.disabled_at IS NULL
 		FOR SHARE OF wm, u`, workspaceID, employeeID).Scan(&present)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return service.ErrForbidden
@@ -157,6 +188,9 @@ type conversationAccess struct {
 }
 
 func (r Messaging) ActiveConversationWorkspace(ctx context.Context, employeeID, conversationID string) (string, error) {
+	if err := authz.RequireConversation(ctx, r.Pool, employeeID, conversationID, "read"); err != nil {
+		return "", err
+	}
 	access, err := requireConversationMember(ctx, r.Pool, employeeID, conversationID)
 	return access.workspaceID, err
 }
@@ -176,7 +210,7 @@ func requireConversationMember(ctx context.Context, query conversationQuerier, e
 		JOIN workspace_members wm ON wm.workspace_id = m.workspace_id AND wm.user_id = m.user_id
 		JOIN users u ON u.id = m.user_id
 		WHERE c.id = $1 AND m.user_id = $2 AND m.left_at IS NULL
-		AND wm.removed_at IS NULL AND u.disabled_at IS NULL
+		AND wm.removed_at IS NULL AND NOT wm.rbac_suspended AND u.disabled_at IS NULL AND rbac_conversation_can($2,c.id,'view')
 		FOR SHARE OF m, wm, u`, conversationID, employeeID).Scan(&access.workspaceID, &access.peerID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return conversationAccess{}, service.ErrNotFound
@@ -184,10 +218,17 @@ func requireConversationMember(ctx context.Context, query conversationQuerier, e
 	return access, err
 }
 
+func (r Messaging) ScreenShareAllowed(ctx context.Context, actor, id string) (bool, error) {
+	return authz.Conversation(ctx, r.Pool, actor, id, "call.screen_share")
+}
+
 // CallParticipant restricts calling to active participants in a one-to-one conversation.
 func (r Messaging) CallParticipant(ctx context.Context, employeeID, conversationID string) (string, error) {
 	var name string
 	err := pgx.BeginTxFunc(ctx, r.Pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		if err := authz.RequireConversation(ctx, tx, employeeID, conversationID, "call.join"); err != nil {
+			return err
+		}
 		access, err := requireConversationMember(ctx, tx, employeeID, conversationID)
 		if err != nil {
 			return err

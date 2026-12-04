@@ -10,6 +10,7 @@ type ChannelSettings struct {
 }
 
 type Meeting struct {
+	ScreenShare    bool       `json:"-"`
 	ID             string     `json:"id"`
 	ConversationID string     `json:"conversation_id"`
 	WorkspaceID    string     `json:"-"`

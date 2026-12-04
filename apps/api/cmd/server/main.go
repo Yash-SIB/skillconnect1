@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"skillconnect/api/internal/auth"
+	"skillconnect/api/internal/authz"
 	"skillconnect/api/internal/calls"
 	"skillconnect/api/internal/database"
 	"skillconnect/api/internal/httpapi"
@@ -78,6 +79,7 @@ func run() error {
 	messaging.NotifyConversation = hub.NotifyConversation
 
 	router := httpapi.NewRouter(health, messaging, verifier, socket)
+	httpapi.Administration{Store: authz.Admin{Pool: pool, Notify: hub.NotifyPermission}}.Register(router, verifier)
 	var handler http.Handler = router
 	channels := httpapi.Channels{Store: repository.Messaging{Pool: pool}, NotifyChannel: hub.NotifyChannel, NotifyMeeting: hub.NotifyMeeting}
 	if gateway != nil {

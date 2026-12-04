@@ -34,17 +34,24 @@ type Conversation struct {
 }
 
 type ConversationInput struct {
-	WorkspaceID string `json:"workspace_id"`
-	Kind        string `json:"kind"`
-	Name        string `json:"name,omitempty"`
-	Visibility  string `json:"visibility,omitempty"`
-	PeerID      string `json:"peer_id,omitempty"`
-	Description string `json:"description,omitempty"`
+	WorkspaceID  string `json:"workspace_id"`
+	Kind         string `json:"kind"`
+	Name         string `json:"name,omitempty"`
+	Visibility   string `json:"visibility,omitempty"`
+	PeerID       string `json:"peer_id,omitempty"`
+	DepartmentID string `json:"department_id,omitempty"`
+	Description  string `json:"description,omitempty"`
+}
+
+type RoleBadge struct {
+	Name  string `json:"name"`
+	Color string `json:"color"`
 }
 
 type Member struct {
-	ID          string `json:"id"`
-	DisplayName string `json:"display_name"`
+	ID          string      `json:"id"`
+	DisplayName string      `json:"display_name"`
+	Roles       []RoleBadge `json:"roles,omitempty"`
 }
 
 type Message struct {
@@ -143,11 +150,14 @@ func validateConversation(employeeID string, input *ConversationInput) error {
 		if input.Visibility != "public" && input.Visibility != "private" {
 			return InputError("visibility must be public or private")
 		}
+		if input.DepartmentID != "" && !idPattern.MatchString(input.DepartmentID) {
+			return InputError("department_id must be a UUID")
+		}
 		if input.PeerID != "" {
 			return InputError("peer_id is only valid for a direct message")
 		}
 	case "dm":
-		if input.Name != "" || input.Visibility != "" || input.Description != "" {
+		if input.Name != "" || input.Visibility != "" || input.Description != "" || input.DepartmentID != "" {
 			return InputError("name and visibility are only valid for channels")
 		}
 		if !idPattern.MatchString(input.PeerID) || strings.EqualFold(input.PeerID, employeeID) {

@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/jackc/pgx/v5"
+	"skillconnect/api/internal/authz"
 	"skillconnect/api/internal/service"
 )
 
@@ -16,13 +17,16 @@ type channelAccess struct {
 // The channel row serializes membership mutations and meeting admission.
 func lockChannel(ctx context.Context, tx pgx.Tx, employee, channel string, requireMember bool) (channelAccess, error) {
 	var access channelAccess
+	if err := authz.ConversationLock(ctx, tx, channel); err != nil {
+		return access, err
+	}
 	err := tx.QueryRow(ctx, `
         SELECT c.workspace_id::text,c.channel_visibility,
-          COALESCE(c.channel_creator=$2,false) OR wm.role IN ('owner','admin'), COALESCE(c.channel_creator::text,'')
+          rbac_conversation_can($2,c.id,'channel.manage'), COALESCE(c.channel_creator::text,'')
         FROM conversations c JOIN workspace_members wm ON wm.workspace_id=c.workspace_id
         JOIN users u ON u.id=wm.user_id
         WHERE c.id=$1 AND wm.user_id=$2 AND c.kind='channel'
-        AND wm.removed_at IS NULL AND u.disabled_at IS NULL
+        AND wm.removed_at IS NULL AND NOT wm.rbac_suspended AND u.disabled_at IS NULL
         FOR NO KEY UPDATE OF c FOR SHARE OF wm,u`, channel, employee).Scan(&access.workspace, &access.visibility, &access.admin, &access.creator)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return access, service.ErrNotFound
@@ -42,6 +46,8 @@ func (r Messaging) DiscoverChannels(ctx context.Context, employee, workspace str
 		// Public channels are discoverable only inside the authorized workspace.
 		rows, err := tx.Query(ctx, `SELECT `+conversationColumns+`
             FROM conversations c WHERE c.workspace_id=$2 AND c.kind='channel' AND c.channel_visibility='public'
+            AND c.archived_at IS NULL AND NOT EXISTS(SELECT 1 FROM rbac_channel_roles p WHERE p.workspace_id=c.workspace_id AND p.channel_id=c.id)
+            AND rbac_can($1,c.workspace_id,'channel.discover',c.department_id,c.id) AND rbac_can($1,c.workspace_id,'channel.view',c.department_id,c.id)
             AND NOT EXISTS(SELECT 1 FROM conversation_members m WHERE m.workspace_id=c.workspace_id
               AND m.conversation_id=c.id AND m.user_id=$1 AND m.left_at IS NULL)
             ORDER BY c.channel_name`, employee, workspace)
@@ -67,8 +73,9 @@ func (r Messaging) ChannelSettings(ctx context.Context, employee, channel string
 		if !access.admin {
 			return nil
 		}
-		rows, err := tx.Query(ctx, `SELECT u.id::text,u.display_name FROM workspace_members w JOIN users u ON u.id=w.user_id
+		rows, err := tx.Query(ctx, `SELECT u.id::text,u.display_name,rbac_badges(u.id,w.workspace_id) FROM workspace_members w JOIN users u ON u.id=w.user_id
           WHERE w.workspace_id=$1 AND w.removed_at IS NULL AND u.disabled_at IS NULL
+          AND EXISTS (SELECT 1 FROM conversations c WHERE c.id=$2 AND rbac_eligible(u.id,$1,c.department_id,$2) AND rbac_can(u.id,$1,'channel.view',c.department_id,$2))
           AND NOT EXISTS (SELECT 1 FROM conversation_members m WHERE m.workspace_id=$1 AND m.conversation_id=$2
             AND m.user_id=u.id AND m.left_at IS NULL) ORDER BY u.display_name,u.id`, access.workspace, channel)
 		if err != nil {
@@ -93,8 +100,26 @@ func (r Messaging) ChangeChannelMember(ctx context.Context, actor, channel, targ
 			if action == "join" && (actor != target || access.visibility != "public") {
 				return service.ErrNotFound
 			}
-			if action == "add" && !access.admin {
-				return service.ErrForbidden
+			if action == "add" {
+				can, err := authz.Conversation(ctx, tx, actor, channel, "channel.member.add")
+				if err != nil {
+					return err
+				}
+				if !can {
+					return service.ErrForbidden
+				}
+			}
+			var eligible bool
+			if err := tx.QueryRow(ctx, `SELECT c.archived_at IS NULL
+                AND rbac_eligible($1,c.workspace_id,c.department_id,c.id)
+                AND rbac_can($1,c.workspace_id,'channel.view',c.department_id,c.id)
+                AND ($3='add' OR (rbac_can($1,c.workspace_id,'channel.join',c.department_id,c.id)
+                    AND NOT EXISTS(SELECT 1 FROM rbac_channel_roles p WHERE p.workspace_id=c.workspace_id AND p.channel_id=c.id)))
+                FROM conversations c WHERE c.id=$2`, target, channel, action).Scan(&eligible); err != nil {
+				return err
+			}
+			if !eligible {
+				return service.ErrNotFound
 			}
 			if actor != target {
 				if err := requireWorkspaceMember(ctx, tx, target, workspace); err != nil {
@@ -112,8 +137,17 @@ func (r Messaging) ChangeChannelMember(ctx context.Context, actor, channel, targ
 			}
 			return err
 		case "leave", "remove":
-			if action == "leave" && actor != target || action == "remove" && !access.admin {
+			if action == "leave" && actor != target {
 				return service.ErrForbidden
+			}
+			if action == "remove" {
+				can, err := authz.Conversation(ctx, tx, actor, channel, "channel.member.remove")
+				if err != nil {
+					return err
+				}
+				if !can {
+					return service.ErrForbidden
+				}
 			}
 			tag, err := tx.Exec(ctx, `UPDATE conversation_members m SET left_at=now() FROM conversations c
               WHERE m.workspace_id=$1 AND m.conversation_id=$2 AND m.user_id=$3 AND m.left_at IS NULL

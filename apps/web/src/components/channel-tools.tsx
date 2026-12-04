@@ -1,15 +1,16 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { ApiConversation, ChannelAction, ChannelSettings, ChannelVisibility } from "@/lib/api/models";
+import type { Department } from "@/lib/api/administration";
 import { ApiError } from "@/lib/api/client";
 import type { createApiWorkspace } from "@/lib/workspace/api-adapter";
-import type { Person } from "@/lib/workspace/models";
+import type { Conversation, Person } from "@/lib/workspace/models";
 import { Modal } from "./dialogs";
 import { WorkspaceStatus } from "./workspace-status";
 
 type Adapter = ReturnType<typeof createApiWorkspace>;
 
-export function ChannelDirectory({ mode, adapter, close, select, failure }: {
-  mode: "create" | "browse"; adapter: Adapter; close: () => void;
+export function ChannelDirectory({ mode, adapter, close, select, failure, createScopes }: {
+  mode: "create" | "browse"; adapter: Adapter; close: () => void; createScopes?: {workspace:boolean; departments:Department[]};
   select: (id: string) => void; failure: (error: unknown) => void;
 }) {
   const [available, setAvailable] = useState<ApiConversation[]>();
@@ -37,7 +38,7 @@ export function ChannelDirectory({ mode, adapter, close, select, failure }: {
     setError(undefined);
     try {
       const channel = await adapter.createConversation({
-        kind: "channel", name, description: String(data.get("description") ?? ""), visibility: data.get("visibility") as ChannelVisibility,
+        kind: "channel", name, department_id: String(data.get("department") ?? "") || undefined, description: String(data.get("description") ?? ""), visibility: data.get("visibility") as ChannelVisibility,
       });
       select(channel.id);
     } catch (issue) {
@@ -59,6 +60,10 @@ export function ChannelDirectory({ mode, adapter, close, select, failure }: {
     {mode === "create" ? <form className="channel-form" onSubmit={create}>
       <label>Channel name<input name="name" placeholder="engineering" maxLength={65} required data-initial-focus /></label>
       <label>Description<textarea name="description" rows={2} maxLength={500} /></label>
+      {createScopes && createScopes.departments.length > 0 && <label>Department<select name="department" required={!createScopes.workspace}>
+        {createScopes.workspace && <option value="">Workspace</option>}
+        {createScopes.departments.map(department => <option key={department.id} value={department.id}>{department.name}</option>)}
+      </select></label>}
       <label>Visibility<select name="visibility" defaultValue="private">
         <option value="private">Private · invited members</option>
         <option value="public">Public · authorized workspace employees</option>
@@ -75,8 +80,9 @@ export function ChannelDirectory({ mode, adapter, close, select, failure }: {
   </Modal>;
 }
 
-export function ChannelMemberControls({ id, members, adapter, changed, left, failure }: {
-  id: string; members: Person[]; adapter: Adapter; changed: () => Promise<void>; left: () => void;
+export function ChannelMemberControls({ id, members, adapter, changed, left, failure, archive, updateChannel, channel }: {
+  id: string; members: Person[]; adapter: Adapter; changed: () => Promise<void>; left: () => void; archive?: () => Promise<void>;
+  updateChannel?: (name:string,description:string)=>Promise<void>; channel:Conversation;
   failure: (error: unknown) => void;
 }) {
   const [settings, setSettings] = useState<ChannelSettings>();
@@ -117,6 +123,23 @@ export function ChannelMemberControls({ id, members, adapter, changed, left, fai
         <li key={member.id}><span>{member.name}</span><button type="button" className="secondary-button"
           aria-label={"Remove " + member.name} disabled={busy} onClick={() => void change("remove", member.id)}>Remove</button></li>)}</ul>
     </>}
+    {updateChannel && <details><summary>Edit channel details</summary>
+      <form className="channel-form" onSubmit={event=>{
+        event.preventDefault();
+        const data=new FormData(event.currentTarget);
+        setBusy(true);setError(undefined);
+        void updateChannel(String(data.get("name")),String(data.get("description"))).catch(issue=>{setError(issue);failure(issue);}).finally(()=>setBusy(false));
+      }}>
+        <label>Name<input name="name" defaultValue={channel.name} maxLength={64} required /></label>
+        <label>Description<textarea name="description" defaultValue={channel.description} maxLength={500} /></label>
+        <button className="primary-button" disabled={busy}>Save channel details</button>
+      </form>
+    </details>}
+    {archive && <button type="button" className="secondary-button" disabled={busy} onClick={()=>{
+      if(!window.confirm("Archive this channel? Message history will remain available to authorized members."))return;
+      setBusy(true);
+      void archive().catch(issue=>{setError(issue);failure(issue);}).finally(()=>setBusy(false));
+    }}>Archive channel</button>}
     {settings?.can_leave && <button type="button" className="secondary-button" disabled={busy} onClick={() => void change("leave")}>Leave channel</button>}
     {Boolean(error) && <WorkspaceStatus error={error} />}
   </section>;

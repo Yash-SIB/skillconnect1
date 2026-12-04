@@ -131,3 +131,6 @@ COMMIT;
 ```
 
 An active fixture reports one matching user, one local workspace row, and one active local workspace row. This query makes no changes. Success responds with HTTP 200 and a host-only `skillconnect-mvp` cookie with `HttpOnly`, `SameSite=Strict`, and `Path=/`. On this loopback HTTP gateway the cookie is intentionally configured for local HTTP. Workspace navigation should load authorized conversations. Sign out and confirm `GET /api/mvp/session` returns 401 and reopening `/workspace` shows the login-required view.
+
+
+Go evaluates workspace roles after migration 0005. Provision an owner explicitly before administering the workspace or creating workspace-wide channels. See [RBAC administration](rbac-administration.md).

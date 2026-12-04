@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/jackc/pgx/v5"
+	"skillconnect/api/internal/authz"
 	"skillconnect/api/internal/service"
 )
 
@@ -25,8 +26,22 @@ func (r Messaging) ChannelMeeting(ctx context.Context, actor, channel, kind stri
 		if err != nil {
 			return err
 		}
+		permission := "meeting.join"
+		if kind != "" {
+			permission = "meeting.start"
+		}
+		if err := authz.RequireConversation(ctx, tx, actor, channel, permission); err != nil {
+			if kind == "" && errors.Is(err, service.ErrNotFound) {
+				return nil
+			}
+			return err
+		}
+		canManage, err := authz.Conversation(ctx, tx, actor, channel, "meeting.manage")
+		if err != nil {
+			return err
+		}
 		query := "SELECT " + meetingColumns + " FROM channel_meetings m JOIN users u ON u.id=m.created_by WHERE m.conversation_id=$1 AND m.ended_at IS NULL"
-		meeting, err := readMeeting(tx.QueryRow(ctx, query, channel), actor, access.admin)
+		meeting, err := readMeeting(tx.QueryRow(ctx, query, channel), actor, canManage)
 		if errors.Is(err, pgx.ErrNoRows) {
 			if kind == "" {
 				return nil
@@ -35,7 +50,7 @@ func (r Messaging) ChannelMeeting(ctx context.Context, actor, channel, kind stri
 				return err
 			}
 			created = true
-			meeting, err = readMeeting(tx.QueryRow(ctx, query, channel), actor, access.admin)
+			meeting, err = readMeeting(tx.QueryRow(ctx, query, channel), actor, canManage)
 		}
 		if err == nil {
 			result = &meeting
@@ -56,11 +71,14 @@ func (r Messaging) meetingOperation(ctx context.Context, actor, id string, run f
 		if err != nil {
 			return err
 		}
-		access, err := lockChannel(ctx, tx, actor, channel, true)
+		if _, err := lockChannel(ctx, tx, actor, channel, true); err != nil {
+			return err
+		}
+		canManage, err := authz.Conversation(ctx, tx, actor, channel, "meeting.manage")
 		if err != nil {
 			return err
 		}
-		meeting, err = readMeeting(tx.QueryRow(ctx, "SELECT "+meetingColumns+" FROM channel_meetings m JOIN users u ON u.id=m.created_by WHERE m.id=$1 FOR UPDATE OF m", id), actor, access.admin)
+		meeting, err = readMeeting(tx.QueryRow(ctx, "SELECT "+meetingColumns+" FROM channel_meetings m JOIN users u ON u.id=m.created_by WHERE m.id=$1 FOR UPDATE OF m", id), actor, canManage)
 		if err != nil {
 			return err
 		}
@@ -71,25 +89,39 @@ func (r Messaging) meetingOperation(ctx context.Context, actor, id string, run f
 
 func (r Messaging) GrantMeeting(ctx context.Context, actor, id string, prepare func(context.Context, string) error) (service.Meeting, string, error) {
 	var name string
+	var screen bool
 	meeting, err := r.meetingOperation(ctx, actor, id, func(tx pgx.Tx, m service.Meeting) error {
 		if m.EndedAt != nil {
 			return service.ErrConflict
 		}
+		if err := authz.RequireConversation(ctx, tx, actor, m.ConversationID, "meeting.join"); err != nil {
+			return err
+		}
+		var err error
+		screen, err = authz.Conversation(ctx, tx, actor, m.ConversationID, "call.screen_share")
+		if err != nil {
+			return err
+		}
 		if err := tx.QueryRow(ctx, "SELECT display_name FROM users WHERE id=$1", actor).Scan(&name); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO channel_meeting_grants(meeting_id,workspace_id,conversation_id,employee_id)
-             VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, id, m.WorkspaceID, m.ConversationID, actor); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO channel_meeting_grants(meeting_id,workspace_id,conversation_id,employee_id,screen_granted)
+        VALUES($1,$2,$3,$4,$5) ON CONFLICT(meeting_id,employee_id)
+        DO UPDATE SET screen_granted=channel_meeting_grants.screen_granted OR excluded.screen_granted`, id, m.WorkspaceID, m.ConversationID, actor, screen); err != nil {
 			return err
 		}
 		// Serialize recreation of an empty SFU room with meeting termination.
 		return prepare(ctx, id)
 	})
+	meeting.ScreenShare = screen
 	return meeting, name, err
 }
 
 func (r Messaging) EndMeeting(ctx context.Context, actor, id string) (service.Meeting, error) {
 	return r.meetingOperation(ctx, actor, id, func(tx pgx.Tx, m service.Meeting) error {
+		if err := authz.RequireConversation(ctx, tx, actor, m.ConversationID, "meeting.end"); err != nil {
+			return err
+		}
 		if !m.CanEnd {
 			return service.ErrForbidden
 		}
@@ -109,7 +141,9 @@ func (r Messaging) RetireInvalidMeetings(ctx context.Context) ([]service.Meeting
         WHERE cm.workspace_id=m.workspace_id AND cm.conversation_id=m.conversation_id
           AND (cm.user_id=m.created_by OR EXISTS (SELECT 1 FROM channel_meeting_grants g
             WHERE g.meeting_id=m.id AND g.employee_id=cm.user_id))
-          AND (cm.left_at IS NOT NULL OR wm.removed_at IS NOT NULL OR u.disabled_at IS NOT NULL)))
+          AND (NOT rbac_conversation_can(cm.user_id,m.conversation_id,'meeting.join')
+            OR EXISTS (SELECT 1 FROM channel_meeting_grants sg WHERE sg.meeting_id=m.id AND sg.employee_id=cm.user_id
+             AND sg.screen_granted AND NOT rbac_conversation_can(cm.user_id,m.conversation_id,'call.screen_share')))))
         RETURNING m.id::text,m.conversation_id::text,m.workspace_id::text`)
 	if err != nil {
 		return nil, err
@@ -139,7 +173,7 @@ func (r Messaging) MeetingRecipients(ctx context.Context, workspace, id string) 
       JOIN workspace_members wm ON (wm.workspace_id,wm.user_id)=(cm.workspace_id,cm.user_id)
       JOIN users u ON u.id=cm.user_id
       WHERE cm.workspace_id=$1 AND cm.conversation_id=$2 AND cm.left_at IS NULL
-        AND wm.removed_at IS NULL AND u.disabled_at IS NULL`, workspace, id)
+        AND rbac_conversation_can(cm.user_id,cm.conversation_id,'meeting.join')`, workspace, id)
 	if err != nil {
 		return nil, err
 	}

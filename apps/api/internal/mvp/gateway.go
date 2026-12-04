@@ -40,11 +40,12 @@ type loginSession struct {
 	principal auth.Principal
 	digest    [32]byte
 	expires   time.Time
+	epoch     int64
 }
 
 type Gateway struct {
 	accounts map[string]account
-	active   func(context.Context, string) (bool, error)
+	active   func(context.Context, string) (int64, error)
 	origin   string
 	host     string
 	proxy    *httputil.ReverseProxy
@@ -61,20 +62,32 @@ func loopbackAddress(address string) bool {
 }
 
 func New(pool *pgxpool.Pool, address string) (*Gateway, error) {
-	if pool == nil || !loopbackAddress(address) || pool.Config().ConnConfig.Database != "skillconnect_mvp" ||
-		(pool.Config().ConnConfig.Host != "127.0.0.1" && pool.Config().ConnConfig.Host != "localhost") ||
-		len(pool.Config().ConnConfig.Fallbacks) != 0 {
-		return nil, errors.New("MVP requires a 127.0.0.1 listener and the dedicated local skillconnect_mvp database without connection fallbacks")
+	requiredDatabase := "skillconnect_mvp"
+	if os.Getenv("SKILLCONNECT_MVP_RBAC_TEST") == "true" {
+		if !rbacTestBuild {
+			return nil, errors.New("MVP RBAC test mode requires the skillconnect_rbac_test build tag")
+		}
+		requiredDatabase = "skillconnect_rbac_test"
+	}
+	if pool == nil || !loopbackAddress(address) {
+		return nil, errors.New("MVP requires a 127.0.0.1 listener and a PostgreSQL connection pool")
+	}
+	config := pool.Config().ConnConfig
+	if (config.Host != "127.0.0.1" && config.Host != "localhost") || len(config.Fallbacks) != 0 {
+		return nil, errors.New("MVP requires a loopback PostgreSQL host without connection fallbacks")
+	}
+	if config.Database != requiredDatabase {
+		return nil, errors.New("MVP requires the dedicated local " + requiredDatabase + " database")
 	}
 	g := &Gateway{
 		accounts: make(map[string]account), sessions: make(map[string]loginSession),
 		host: address, origin: "http://" + address,
-		active: func(ctx context.Context, id string) (bool, error) {
+		active: func(ctx context.Context, id string) (int64, error) {
 			ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 			defer cancel()
-			var present bool
-			err := pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM public.users u JOIN public.workspace_members w ON w.user_id=u.id WHERE u.id=$1 AND w.workspace_id=$2 AND u.disabled_at IS NULL AND w.removed_at IS NULL)", id, Workspace).Scan(&present)
-			return present, err
+			var epoch int64
+			err := pool.QueryRow(ctx, "SELECT coalesce((SELECT w.rbac_auth_epoch FROM public.users u JOIN public.workspace_members w ON w.user_id=u.id WHERE u.id=$1 AND w.workspace_id=$2 AND u.disabled_at IS NULL AND w.removed_at IS NULL AND NOT w.rbac_suspended),-1)", id, Workspace).Scan(&epoch)
+			return epoch, err
 		},
 	}
 	hashes := make(map[[32]byte]bool)
@@ -146,7 +159,7 @@ func (g *Gateway) Verify(ctx context.Context, token string) (auth.Principal, err
 	if matched.expires.Before(time.Now()) {
 		return auth.Principal{}, errDenied
 	}
-	if active, err := g.active(ctx, matched.principal.EmployeeID); err != nil || !active {
+	if epoch, err := g.active(ctx, matched.principal.EmployeeID); err != nil || epoch < 0 || epoch != matched.epoch {
 		return auth.Principal{}, errDenied
 	}
 	return matched.principal, nil
@@ -195,6 +208,7 @@ func (g *Gateway) login(w http.ResponseWriter, r *http.Request) {
 	digest := sha256.Sum256(raw)
 	match := subtle.ConstantTimeCompare(digest[:], entry.hash[:])
 	var stage string
+	var epoch int64
 	switch {
 	case err != nil || len(raw) != 32 || len(body.Key) != 43:
 		stage = "key_format"
@@ -203,10 +217,11 @@ func (g *Gateway) login(w http.ResponseWriter, r *http.Request) {
 	case match != 1:
 		stage = "key_mismatch"
 	default:
-		active, lookupErr := g.active(r.Context(), entry.id)
+		var lookupErr error
+		epoch, lookupErr = g.active(r.Context(), entry.id)
 		if lookupErr != nil {
 			stage = "membership_lookup_failed"
-		} else if !active {
+		} else if epoch < 0 {
 			stage = "membership_inactive"
 		}
 	}
@@ -227,7 +242,7 @@ func (g *Gateway) login(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
 	g.sessions[entry.id] = loginSession{
 		principal: auth.Principal{EmployeeID: entry.id, SessionID: hex.EncodeToString(sessionID[:])},
-		digest:    sha256.Sum256(token[:]), expires: time.Now().Add(sessionAge),
+		digest:    sha256.Sum256(token[:]), expires: time.Now().Add(sessionAge), epoch: epoch,
 	}
 	g.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: base64.RawURLEncoding.EncodeToString(token[:]), Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: int(sessionAge.Seconds())})

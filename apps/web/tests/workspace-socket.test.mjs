@@ -296,6 +296,8 @@ test("conversation, channel and meeting notices share the socket and ignore malf
   const f = fixture();
   let channelChanges = 0;
   const meetings = [];
+  let permissionChanges=0;
+  const stopPermissions=f.client.watchPermissions(()=>permissionChanges++);
   const stopChannels = f.client.watchChannels(() => channelChanges++);
   const stopMeetings = f.client.watchMeetings(id => meetings.push(id));
   f.client.start();
@@ -305,7 +307,10 @@ test("conversation, channel and meeting notices share the socket and ignore malf
   f.sockets[0].receives({ version: 1, type: "meeting.changed", conversation_id: "invalid" });
   f.sockets[0].receives({ version: 1, type: "meeting.changed", conversation_id: roomA });
   assert.deepEqual(meetings, [roomA]);
+  f.sockets[0].receives({ version: 1, type: "permissions.updated" });
   assert.equal(channelChanges, 2);
+  assert.equal(permissionChanges, 1);
+  stopPermissions();
   assert.equal(f.sockets[0].sent.length, 0);
   stopChannels();
   stopMeetings();

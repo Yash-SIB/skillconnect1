@@ -2,11 +2,11 @@ import { createMessagingClient } from "../api/client.ts";
 import type { ApiConversation, ApiMember, ApiMessage, ChannelVisibility, HistoryQuery, SendMessageRequest } from "../api/models.ts";
 import type { Conversation, Message, Person } from "./models.ts";
 
-type CreateConversation = { kind: "channel"; name: string; visibility: ChannelVisibility; description?: string } | { kind: "dm"; peer_id: string };
+type CreateConversation = { kind: "channel"; name: string; visibility: ChannelVisibility; description?: string; department_id?: string } | { kind: "dm"; peer_id: string };
 
 export function displayMember(member: ApiMember): Person {
   const initials = member.display_name.trim().split(/\s+/).slice(0, 2).map((word) => Array.from(word)[0]).join("").toUpperCase();
-  return { id: member.id, name: member.display_name, initials: initials || "?", color: "violet" };
+  return { id: member.id, name: member.display_name, initials: initials || "?", color: "violet", roles:member.roles };
 }
 
 function unknownPerson(id: string, name: string): Person {

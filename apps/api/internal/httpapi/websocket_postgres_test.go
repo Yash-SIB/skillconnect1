@@ -32,6 +32,10 @@ func TestRealtimePostgres(t *testing.T) {
 	testdb.Exec(t, ctx, pool, `INSERT INTO workspace_members (workspace_id,user_id) VALUES
 		($1,$3),($1,$4),($2,$5)`, mainWorkspace, otherWorkspace, alex, blair, casey)
 
+	testdb.Exec(t, ctx, pool, `INSERT INTO rbac_assignments(workspace_id,user_id,role_id)
+        SELECT workspace_id,$2,id FROM rbac_roles WHERE workspace_id=$1 AND system_key='workspace_owner'`, mainWorkspace, alex)
+	testdb.Exec(t, ctx, pool, `INSERT INTO rbac_assignments(workspace_id,user_id,role_id)
+        SELECT workspace_id,$2,id FROM rbac_roles WHERE workspace_id=$1 AND system_key='workspace_owner'`, otherWorkspace, casey)
 	hub := realtime.NewHub()
 	store := repository.Messaging{Pool: pool}
 	const origin = "https://workspace.example.test"

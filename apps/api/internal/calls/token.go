@@ -24,6 +24,7 @@ var uuid = regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-
 
 type Membership interface {
 	CallParticipant(context.Context, string, string) (string, error)
+	ScreenShareAllowed(context.Context, string, string) (bool, error)
 }
 
 type Handler struct {
@@ -76,21 +77,25 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		respond(w, 503, map[string]string{"error": "Calling is unavailable."})
 		return
 	}
-	h.issue(w, principal.EmployeeID, name, "skillconnect-dm-"+id)
-}
-
-func (h *Handler) issue(w http.ResponseWriter, employee, name, room string) {
-	h.issueRoom(w, employee, name, room, 2, true)
+	screen, err := h.members.ScreenShareAllowed(ctx, principal.EmployeeID, id)
+	if err != nil {
+		respond(w, 503, nil)
+		return
+	}
+	h.issueRoom(w, principal.EmployeeID, name, "skillconnect-dm-"+id, 2, true, screen)
 }
 
 const meetingCapacity = 24
 
-func (h *Handler) IssueMeeting(w http.ResponseWriter, employee, name, id string, camera bool) {
-	h.issueRoom(w, employee, name, "skillconnect-meeting-"+id, meetingCapacity, camera)
+func (h *Handler) IssueMeeting(w http.ResponseWriter, employee, name, id string, camera, screen bool) {
+	h.issueRoom(w, employee, name, "skillconnect-meeting-"+id, meetingCapacity, camera, screen)
 }
 
-func (h *Handler) issueRoom(w http.ResponseWriter, employee, name, room string, capacity int, camera bool) {
-	sources := []string{"microphone", "screen_share"}
+func (h *Handler) issueRoom(w http.ResponseWriter, employee, name, room string, capacity int, camera, screen bool) {
+	sources := []string{"microphone"}
+	if screen {
+		sources = append(sources, "screen_share")
+	}
 	if camera {
 		sources = append(sources, "camera")
 	}
@@ -108,7 +113,10 @@ func (h *Handler) issueRoom(w http.ResponseWriter, employee, name, room string, 
 		respond(w, 503, map[string]string{"error": "Calling is unavailable."})
 		return
 	}
-	respond(w, 200, map[string]string{"url": h.endpoint, "token": token})
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_ = json.NewEncoder(w).Encode(map[string]any{"url": h.endpoint, "token": token, "can_share_screen": screen})
 }
 
 func (h *Handler) roomCommand(ctx context.Context, action, id string) error {

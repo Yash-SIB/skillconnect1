@@ -3,7 +3,7 @@ import { useTracks, VideoTrack } from "@livekit/components-react";
 import { ConnectionState, Track, type Room } from "livekit-client";
 import { Icon } from "./icon";
 
-export function useScreenSharing(room: Room, connected: boolean) {
+export function useScreenSharing(room: Room, connected: boolean, allowed: boolean) {
   const shares = useTracks([Track.Source.ScreenShare], { onlySubscribed: true })
     .filter(({ publication }) => !publication.isMuted && publication.track?.mediaStreamTrack.readyState === "live");
   const active = shares.some(({ participant }) => participant.isLocal);
@@ -19,7 +19,7 @@ export function useScreenSharing(room: Room, connected: boolean) {
   }, []);
 
   async function toggle() {
-    if (busy.current || (!active && (!supported || room.state !== ConnectionState.Connected))) return;
+    if (busy.current || (!active && (!allowed || !supported || room.state !== ConnectionState.Connected))) return;
     busy.current = true;
     setPending(true);
     setError("");
@@ -40,12 +40,13 @@ export function useScreenSharing(room: Room, connected: boolean) {
       if (mounted.current) setPending(false);
     }
   }
-  return { shares, active, pending, supported, connected, error, toggle };
+  return { shares, active, pending, supported, connected, allowed, error, toggle };
 }
 
 type Sharing = ReturnType<typeof useScreenSharing>;
 
 export function ScreenShareButton({ sharing }: { sharing: Sharing }) {
+  if (!sharing.allowed && !sharing.active) return null;
   return <button type="button" className="screen-share-button" aria-pressed={sharing.active}
     title={sharing.supported ? undefined : "This browser does not support screen sharing"}
     disabled={sharing.pending || (!sharing.active && (!sharing.connected || !sharing.supported))}

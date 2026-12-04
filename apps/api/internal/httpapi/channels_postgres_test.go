@@ -47,7 +47,7 @@ func (m *groupMedia) CloseMeeting(context.Context, string) error {
 	}
 	return nil
 }
-func (*groupMedia) IssueMeeting(w http.ResponseWriter, employee, name, id string, camera bool) {
+func (*groupMedia) IssueMeeting(w http.ResponseWriter, employee, name, id string, camera, screen bool) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"employee": employee, "id": id, "camera": camera})
 }
 
@@ -66,6 +66,8 @@ func TestChannelMembershipAndMeetingsPostgres(t *testing.T) {
 	testdb.Exec(t, ctx, pool, `INSERT INTO workspace_members(workspace_id,user_id) VALUES($1,$2),($1,$3),($1,$4),
         ('99000000-0000-4000-8000-000000000006',$5)`, workspace, organizer, teammate, inactive, foreign)
 
+	testdb.Exec(t, ctx, pool, `INSERT INTO rbac_assignments(workspace_id,user_id,role_id)
+        SELECT workspace_id,$2,id FROM rbac_roles WHERE workspace_id=$1 AND system_key='workspace_owner'`, workspace, organizer)
 	store := repository.Messaging{Pool: pool}
 	verifier := groupVerifier{}
 	media := &groupMedia{}

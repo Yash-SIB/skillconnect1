@@ -23,6 +23,8 @@ func TestPostgresDMCallMembership(t *testing.T) {
 	testdb.Exec(t, ctx, pool, "INSERT INTO users(id,email,display_name) VALUES ($1,'a@example.test','Employee A'),($2,'b@example.test','Employee B'),($3,'c@example.test','Other')", employee, peer, other)
 	testdb.Exec(t, ctx, pool, "INSERT INTO workspaces(id,slug,name) VALUES($1,'calls-test','Calls test')", workspace)
 	testdb.Exec(t, ctx, pool, "INSERT INTO workspace_members(workspace_id,user_id) VALUES($1,$2),($1,$3),($1,$4)", workspace, employee, peer, other)
+	testdb.Exec(t, ctx, pool, `INSERT INTO rbac_assignments(workspace_id,user_id,role_id)
+        SELECT workspace_id,$2,id FROM rbac_roles WHERE workspace_id=$1 AND system_key='workspace_owner'`, workspace, employee)
 	store := repository.Messaging{Pool: pool}
 	dm, _, err := store.CreateConversation(ctx, employee, service.ConversationInput{WorkspaceID: workspace, Kind: "dm", PeerID: peer})
 	if err != nil {
