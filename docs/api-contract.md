@@ -139,7 +139,7 @@ The existing members route lists active members. Active channel creators and cha
 | POST /api/v1/meetings/{id}/token | Empty | 200 with url and a short-lived token |
 | POST /api/v1/meetings/{id}/end | Empty | 200 with room_closed true, or 202 with room_closed false and durable closure retries |
 
-The meeting snapshot has id, conversation_id, kind, created_by, organizer, created_at, and can_end. All routes check active membership in the channel and workspace. Meeting start and admission serialize with member removal and end. A meeting token grants at most a two-minute admission window to the server-selected room. Voice grants allow microphone and screen-video publication. Video grants also allow camera publication. Both allow subscription. Ending requires organizer or channel-management permission. Leaving media is a local disconnect.
+The meeting snapshot has id, conversation_id, kind, created_by, organizer, created_at, and can_end. All routes check active membership in the channel and workspace. Meeting start and admission serialize with member removal and end. A meeting token grants at most a two-minute admission window to the server-selected room. Voice grants allow microphone publication. Video grants also allow camera publication. Both require a separate screen-sharing grant to publish screen video. Both allow subscription. Ending requires organizer or channel-management permission. Leaving media is a local disconnect.
 
 Version 1 meeting.changed includes conversation_id only. The hub targets active members and checks membership again before sending. Clients refetch the authorized snapshot after a notification, reconnect, or page refresh. [Local meeting runbook](channel-meetings.md)
 
@@ -155,4 +155,28 @@ The route returns `401` for an unauthenticated request, `403` when the workspace
 
 ## Screen sharing grants
 
-Direct call and channel meeting tokens authorize screen video in their existing LiveKit rooms. Microphone and screen video are permitted in both call types. The existing direct-call grants still permit camera, which the client offers only in video calls. Group meeting grants permit camera only for video meetings. Screen audio is excluded. The LiveKit participants and track publications carry presentation state. No screen-sharing API or messaging socket is needed to start or stop capture.
+Direct call and channel meeting tokens authorize screen video in their existing LiveKit rooms. Voice and video calls can publish microphone. Camera is allowed for video. Screen video requires the room-specific screen-sharing grant. Screen audio is excluded. The LiveKit participants and track publications carry presentation state. No screen-sharing API or messaging socket is needed to start or stop capture.
+
+## Role-based administration
+
+All routes below require an authenticated session and an explicit workspace_id query parameter.
+
+| Method and route | Purpose |
+| --- | --- |
+| GET /api/v1/me/permissions | Workspace permission keys |
+| GET /api/v1/conversations/{id}/capabilities | Effective conversation operations |
+| GET /api/v1/roles, GET /api/v1/roles/{id}, GET /api/v1/permissions | Role and permission metadata |
+| POST /api/v1/roles, PATCH /api/v1/roles/{id}, DELETE /api/v1/roles/{id} | Manage custom roles |
+| GET /api/v1/members, GET /api/v1/members/{id}/roles | Employee search and scoped assignments |
+| POST /api/v1/members/{id}/roles, DELETE /api/v1/members/{id}/roles/{assignment} | Assign or revoke |
+| POST /api/v1/members/{id}/activate, POST /api/v1/members/{id}/deactivate | Activate or suspend |
+| GET /api/v1/departments, POST /api/v1/departments, PATCH /api/v1/departments/{id} | Manage departments |
+| GET /api/v1/departments/{id}/overview | Scoped roster and visible channels |
+| PUT/DELETE /api/v1/departments/{id}/members/{target} | Manage department membership |
+| GET/PUT /api/v1/channels/{id}/permissions | Read or replace channel policy |
+| PATCH /api/v1/channels/{id}, POST /api/v1/channels/{id}/archive | Update details or archive |
+| GET /api/v1/audit-logs | Audit by optional department_id and before cursor |
+
+Role payloads use name, description, color, rank, and permissions. The existing GET /api/v1/roles/{id} accepts optional assignment_employee_id and either department_id or channel_id to preview delegation. The returned role includes can_assign for this request. POST still checks the same policies against current database state. Role edits and channel policy replacements require the opaque revision returned by GET. A stale revision returns 409. Assignments use role_id and optionally one of department_id or channel_id. Channel policy uses visibility, department_id, protected, announcement_only, archived, required_roles, and overrides containing role_id, permission and allowed. Channel creation accepts optional department_id. Role and department mutations return an id. Operations without a response payload use 204. Audit pages return entries and next_cursor.
+
+The version 1 permissions.updated socket event contains only version and type. Clients reload authenticated capabilities. LiveKit token responses additionally include can_share_screen. See [RBAC design](rbac-design.md) and [administration](rbac-administration.md).

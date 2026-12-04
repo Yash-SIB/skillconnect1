@@ -7,13 +7,15 @@ export class ApiError extends Error {
   readonly kind: "http" | "network" | "invalid_response" | "invalid_request";
   readonly status?: number;
   readonly code?: string;
+  readonly detail?: string;
 
-  constructor(kind: ApiError["kind"], status?: number, code?: string) {
+  constructor(kind: ApiError["kind"], status?: number, code?: string, detail?: string) {
     super(status === undefined ? kind : `HTTP ${status}`);
     this.name = "ApiError";
     this.kind = kind;
     this.status = status;
     this.code = code;
+    this.detail = detail;
   }
 }
 
@@ -33,7 +35,8 @@ function conversation(value: unknown): value is ApiConversation {
 }
 
 function member(value: unknown): value is ApiMember {
-  return record(value) && typeof value.id === "string" && typeof value.display_name === "string";
+  return record(value) && typeof value.id === "string" && typeof value.display_name === "string" && (value.roles === undefined || (Array.isArray(value.roles) &&
+    value.roles.every(role => record(role) && typeof role.name === "string" && typeof role.color === "string" && /^#[0-9a-f]{6}$/i.test(role.color))));
 }
 
 function message(value: unknown): value is ApiMessage {
@@ -83,7 +86,10 @@ export function createMessagingClient(fetcher: typeof fetch = fetch) {
       if (signal?.aborted) throw error;
       if (response.ok) throw new ApiError("invalid_response");
     }
-    if (!response.ok) throw new ApiError("http", response.status, errorResponse(value) ? value.error.code : undefined);
+    if (!response.ok) {
+      const problem = errorResponse(value) ? value.error : undefined;
+      throw new ApiError("http", response.status, problem?.code, problem?.message);
+    }
     if (!guard(value)) throw new ApiError("invalid_response");
     return value;
   }
@@ -94,6 +100,7 @@ export function createMessagingClient(fetcher: typeof fetch = fetch) {
   };
 
   return {
+    request,
     async employees(workspaceId: string, term: string, signal?: AbortSignal) {
       const search = new URLSearchParams({ workspace_id: workspaceId, q: term });
       const response = await request("/api/v1/employees?" + search, (value): value is { employees: ApiMember[] } =>
@@ -108,7 +115,7 @@ export function createMessagingClient(fetcher: typeof fetch = fetch) {
     },
     createConversation(input: ConversationRequest, signal?: AbortSignal) {
       const body = input.kind === "channel"
-        ? { workspace_id: input.workspace_id, kind: input.kind, name: input.name, visibility: input.visibility, description: input.description }
+        ? { workspace_id: input.workspace_id, kind: input.kind, name: input.name, visibility: input.visibility, description: input.description, department_id: input.department_id }
         : { workspace_id: input.workspace_id, kind: input.kind, peer_id: input.peer_id };
       return request(base, (item): item is ApiConversation =>
         conversation(item) && item.workspace_id === input.workspace_id.toLowerCase() && item.kind === input.kind, signal, body);

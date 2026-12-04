@@ -4,6 +4,7 @@ import type { createApiWorkspace } from "@/lib/workspace/api-adapter";
 import type { Person } from "@/lib/workspace/models";
 import { Modal } from "./dialogs";
 import { Avatar } from "./ui";
+import { RoleBadge } from "./administration";
 import { WorkspaceStatus } from "./workspace-status";
 
 export function DirectMessagePicker({ adapter, close, select, failure }: {
@@ -50,7 +51,7 @@ export function DirectMessagePicker({ adapter, close, select, failure }: {
       setSearchError(undefined); setResults(undefined); setRetry(value => value + 1);
     }} /> : !results ? <WorkspaceStatus loading="Finding employees…" /> :
       results.length ? <ul className="dm-employee-list">{results.map(person => <li key={person.id}>
-        <button type="button" disabled={busy} onClick={() => void open(person)}><Avatar person={person} />{person.name}</button>
+        <button type="button" disabled={busy} onClick={() => void open(person)}><Avatar person={person} />{person.name}{person.roles?.slice(0,1).map(role=><RoleBadge key={role.name} {...role} />)}</button>
       </li>)}</ul> : <p role="status">No eligible employees found.</p>}
     {busy && <p role="status">Opening direct message…</p>}
     {createError !== undefined && <WorkspaceStatus error={createError} />}

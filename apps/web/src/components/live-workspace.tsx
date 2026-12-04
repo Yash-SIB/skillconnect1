@@ -1,8 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
+import { createAdministration, type ChannelPolicy, type Department } from "@/lib/api/administration";
+import { Administration, adminSections, RoleBadge, type AdministrationHandle } from "./administration";
 import { ApiError } from "@/lib/api/client";
+import { workspaceChildKey } from "@/lib/workspace/administration-form";
 import type { ApiConversation, ApiMessage, ApiMessagePage, SendMessageRequest } from "@/lib/api/models";
 import { createApiWorkspace, displayConversation, displayMessage } from "@/lib/workspace/api-adapter";
 import { appendOlder, mergeMessages, reconcileRecovery, recoverHistory } from "@/lib/workspace/history";
@@ -48,6 +51,23 @@ function LiveGate({ loginRequired }: { loginRequired: boolean }) {
 type Adapter = ReturnType<typeof createApiWorkspace>;
 type WorkspaceSocket = ReturnType<typeof createWorkspaceSocket>;
 const emptyPeople = new Map<string, Person>();
+const narrowWorkspace = "(max-width: 920px)";
+const isNarrow = () => window.matchMedia(narrowWorkspace).matches;
+function watchWidth(change: () => void) {
+  const query = window.matchMedia(narrowWorkspace);
+  query.addEventListener("change", change);
+  return () => query.removeEventListener("change", change);
+}
+
+type AdminAccess = {
+  attempt: number;
+  channel: string;
+  capabilities: string[];
+  departments: Department[];
+  policy?: { id: string; value: ChannelPolicy };
+};
+const noCapabilities: string[] = [];
+const noDepartments: Department[] = [];
 
 const connectionLabels: Record<SocketStatus, string> = {
   connecting: "Connecting",
@@ -61,6 +81,12 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
   const adapter = useMemo(() => createApiWorkspace(workspaceId), [workspaceId]);
   const [items, setItems] = useState<Resource<ApiConversation[]>>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
+  const administration = useMemo(() => createAdministration(workspaceId),[workspaceId]);
+  const [adminAccess, setAdminAccess] = useState<AdminAccess>();
+  const [adminOpen, setAdminOpen] = useState(false);
+  const adminPanel = useRef<AdministrationHandle>(null);
+  const narrow = useSyncExternalStore(watchWidth, isNarrow, () => false);
+  const [conversationPermissions,setConversationPermissions] = useState<{id:string;value:string[]}>();
   const [selected, setSelected] = useState("");
   const [dmPicker, setDmPicker] = useState(false);
   const [channelPanel, setChannelPanel] = useState<"create" | "browse">();
@@ -158,13 +184,57 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
   const refreshConversations = useCallback(() => setAttempt(value => value + 1), []);
   const dmBusy = calls.call?.status === "ringing" || calls.call?.status === "accepted";
   useEffect(() => socket.watchChannels(refreshConversations), [refreshConversations, socket]);
+  useEffect(() => socket.watchPermissions(() => {
+    setConversationPermissions(undefined);
+    refreshConversations();
+    void refreshCalls();
+  }),[refreshCalls,refreshConversations,socket]);
   useEffect(() => socket.watchMeetings(refreshMeeting), [refreshMeeting, socket]);
   useEffect(() => {
-    if (connection !== "connected" || expired) return;
+    if ((connection !== "connected" && connection !== "failed") || expired) return;
     const timer = setTimeout(refreshConversations, 0);
     return () => clearTimeout(timer);
   }, [connection, expired, refreshConversations]);
 
+  useEffect(() => {
+    if (expired) return;
+    const request = new AbortController();
+    void Promise.allSettled([
+      administration.capabilities(request.signal),
+      administration.departments(request.signal),
+      channelId ? administration.policy(channelId, request.signal) : Promise.resolve(undefined),
+    ]).then(([permissions, directory, channel]) => {
+      if (request.signal.aborted) return;
+      for (const result of [permissions, directory, channel]) {
+        if (result.status === "rejected") checkSession(result.reason);
+      }
+      const capabilities = permissions.status === "fulfilled" ? permissions.value : noCapabilities;
+      const departments = directory.status === "fulfilled" ? directory.value : noDepartments;
+      const policy = channel.status === "fulfilled" && channel.value ? { id: channelId, value: channel.value } : undefined;
+      setAdminAccess({ attempt, channel: channelId, capabilities, departments, policy });
+      if (!adminSections(capabilities, departments, Boolean(policy)).length) setAdminOpen(false);
+    });
+    return () => request.abort();
+  }, [administration, attempt, channelId, checkSession, expired]);
+  const selectedConversationId=conversation?.id;
+  useEffect(()=>{
+    if(!selectedConversationId||expired)return;
+    const controller=new AbortController();
+    administration.conversation(selectedConversationId,controller.signal).then(value=>{
+      if(!controller.signal.aborted)setConversationPermissions({id:selectedConversationId,value});
+    },error=>{
+      if(!controller.signal.aborted){setConversationPermissions(undefined);checkSession(error);}
+    });
+    return ()=>controller.abort();
+  },[administration,attempt,checkSession,expired,selectedConversationId]);
+  const permission=conversationPermissions && conversationPermissions.id===selectedConversationId ? conversationPermissions.value : [];
+  const capabilities = adminAccess?.capabilities ?? noCapabilities;
+  const departments = adminAccess?.departments ?? noDepartments;
+  const policy = adminAccess?.policy?.id === channelId ? adminAccess.policy : undefined;
+  const checkingAdmin = adminAccess?.attempt !== attempt || adminAccess.channel !== channelId;
+  const createScopes={workspace:capabilities.includes("channel.create"),departments:departments.filter(item=>item.can_create_channels)};
+  const canAdmin=adminSections(capabilities,departments,Boolean(policy)).length>0;
+  const showingAdmin = adminOpen && canAdmin;
   const currentMeetingChannel = meetings.joined?.meeting.conversation_id;
   useEffect(() => {
     if (connection !== "connected" || expired) return;
@@ -190,7 +260,18 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
     }
   }
 
+  function leaveAdmin() {
+    if (showingAdmin && adminPanel.current?.confirmLeave() === false) return false;
+    setAdminOpen(false);
+    return true;
+  }
+
+  function closeAdmin() {
+    if (leaveAdmin()) requestAnimationFrame(() => title.current?.focus({ preventScroll: true }));
+  }
+
   function choose(id: string) {
+    if (!leaveAdmin()) return;
     setSelected(id);
     setMobileOpen(false);
     requestAnimationFrame(() => title.current?.focus({ preventScroll: true }));
@@ -200,6 +281,7 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
     const home = conversations.find(item => !item.person && item.name === "general")
       ?? conversations.find(item => !item.person) ?? conversations[0];
     if (home) choose(home.id);
+    else closeAdmin();
   }
 
   return (
@@ -207,16 +289,24 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
       <LiveWorkspaceBar conversations={conversations} choose={choose} callId={calls.call?.id}
         connection={{ label: realtimeEnabled ? "Realtime " + connectionLabels[connection].toLowerCase() : "Realtime unavailable",
           active: realtimeEnabled && connection === "connected" }}
-        signOut={signOut} signOutError={signOutError}
+        signOut={signOut && (() => { if (leaveAdmin()) signOut(); })} signOutError={signOutError}
         navigation={{ expanded: mobileOpen, toggle: toggleMobile }} navigationButtonRef={toggle} />
-      <NavigationRail home={goHome} sidebar={{ expanded: !desktopCollapsed, toggle: () => setDesktopCollapsed(value => !value) }} />
-      <WorkspaceSidebar conversations={conversations} activeId={conversation?.id ?? ""} choose={choose} newDirectMessage={() => setDmPicker(true)} channelActions={{create: () => setChannelPanel("create"), browse: () => setChannelPanel("browse"), inProgress: meetings.activeChannels}} live ready={items.status === "ready"}
+      <NavigationRail home={goHome} sidebar={{
+        expanded: narrow ? mobileOpen : !desktopCollapsed,
+        toggle: narrow ? toggleMobile : () => setDesktopCollapsed(value => !value),
+      }} administration={canAdmin ? { active: showingAdmin, checking: checkingAdmin,
+        open: () => { setMobileOpen(false); setAdminOpen(true); } } : undefined} />
+      <WorkspaceSidebar conversations={conversations} activeId={conversation?.id ?? ""} choose={choose}
+        newDirectMessage={capabilities.includes("dm.create") ? () => setDmPicker(true) : undefined}
+        channelActions={{create: createScopes.workspace || createScopes.departments.length ? () => setChannelPanel("create") : undefined,
+          browse: capabilities.includes("channel.discover") ? () => setChannelPanel("browse") : undefined, inProgress: meetings.activeChannels}} live ready={items.status === "ready"}
         hidden={desktopCollapsed && !mobileOpen} mobileOpen={mobileOpen} closeMobile={closeNavigation} closeButtonRef={closeButton} />
-      {conversation ? <LiveConversation key={conversation.id} conversation={conversation} adapter={adapter}
+      <div className="live-conversation-slot" hidden={showingAdmin}>
+      {conversation ? <LiveConversation key={workspaceChildKey("conversation", conversation.id)} conversation={conversation} adapter={adapter}
         title={title} people={people[conversation.id] ?? emptyPeople}
         rememberMembers={rememberMembers} checkSession={checkSession} pendingSend={pendingSends.get(conversation.id)}
-        rememberSend={rememberSend} calls={calls} meetingBusy={Boolean(meetings.joined) || meetings.busy}
-        meetingControls={!conversation.person && <MeetingActions conversation={conversation} meetings={meetings} blocked={dmBusy} />}
+        permissions={permission} updateChannel={permission.includes("channel.update") ? async(name,description) => { await administration.updateChannel(conversation.id,name,description); refreshConversations(); } : undefined} archive={permission.includes("channel.archive") ? async () => { await administration.archive(conversation.id); refreshConversations(); } : undefined} rememberSend={rememberSend} calls={calls} meetingBusy={Boolean(meetings.joined) || meetings.busy}
+        meetingControls={!conversation.person && <MeetingActions conversation={conversation} meetings={meetings} blocked={dmBusy} canStart={permission.includes("meeting.start")} canJoin={permission.includes("meeting.join")} />}
         memberRevision={attempt} onLeave={() => { setSelected(""); refreshConversations(); }} socket={realtimeEnabled ? socket : undefined} /> :
         <main className="chat">
           {items.status === "loading" && <WorkspaceStatus loading="Loading conversations…" />}
@@ -226,7 +316,8 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
           }} />}
           {items.status === "ready" && <p className="workspace-state">You don’t belong to any conversations in this workspace yet.</p>}
         </main>}
-      {channelPanel && <ChannelDirectory mode={channelPanel} adapter={adapter} close={() => setChannelPanel(undefined)}
+      </div>
+      {channelPanel && <ChannelDirectory mode={channelPanel} adapter={adapter} createScopes={createScopes} close={() => setChannelPanel(undefined)}
         select={id => { setChannelPanel(undefined); choose(id); refreshConversations(); }} failure={checkSession} />}
       {dmPicker && <DirectMessagePicker adapter={adapter} close={() => setDmPicker(false)} failure={checkSession}
         select={(dm, person) => {
@@ -238,13 +329,17 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
           choose(dm.id);
           refreshConversations();
         }} />}
+      {showingAdmin && <Administration key={workspaceChildKey("administration")} ref={adminPanel} api={administration}
+        capabilities={capabilities} departments={departments} conversations={conversations} policy={policy}
+        checking={checkingAdmin} accessRevision={attempt} sidebarOpen={narrow && mobileOpen} close={closeAdmin}
+        refresh={refreshConversations} failure={checkSession} />}
       <CallSurface calls={calls} mediaBusy={Boolean(meetings.joined) || meetings.busy} />
       <MeetingSurface meetings={meetings} adapter={adapter} failure={checkSession} />
     </div>
   );
 }
 
-function LiveConversation({ conversation, adapter, title, people, rememberMembers, checkSession, pendingSend, rememberSend, socket, calls, meetingBusy, meetingControls, memberRevision, onLeave }: {
+function LiveConversation({ conversation, adapter, title, people, rememberMembers, checkSession, pendingSend, rememberSend, socket, calls, meetingBusy, meetingControls, memberRevision, onLeave, permissions, archive, updateChannel }: {
   conversation: Conversation;
   adapter: Adapter;
   title: React.Ref<HTMLHeadingElement>;
@@ -256,6 +351,9 @@ function LiveConversation({ conversation, adapter, title, people, rememberMember
   socket?: WorkspaceSocket;
   calls: ReturnType<typeof useCalls>;
   meetingBusy: boolean;
+  permissions: string[];
+  archive?: () => Promise<void>;
+  updateChannel?: (name:string,description:string)=>Promise<void>;
   meetingControls?: React.ReactNode;
   memberRevision: number;
   onLeave: () => void;
@@ -313,7 +411,7 @@ function LiveConversation({ conversation, adapter, title, people, rememberMember
     return () => { clearTimeout(timer); request.abort(); };
   }, [attempt, memberRevision, refreshMembers]);
 
-  const page = history.status === "ready" ? history.value : undefined;
+  const page = history.status === "ready" && permissions.includes("read") ? history.value : undefined;
   const boundary = page?.messages.at(-1)?.id;
   const ready = page !== undefined;
 
@@ -394,7 +492,7 @@ function LiveConversation({ conversation, adapter, title, people, rememberMember
 
   async function send() {
     const signal = controller.current?.signal;
-    if (!signal || !page || !draft.trim() || sendingNow.current) return;
+    if (!signal || !page || !permissions.includes("send") || !draft.trim() || sendingNow.current) return;
     sendingNow.current = true;
     setSending(true);
     setSendError(undefined);
@@ -423,7 +521,7 @@ function LiveConversation({ conversation, adapter, title, people, rememberMember
 
   return (
     <main className="chat">
-      <ChatHeader conversation={conversation} titleRef={title} showMembers={() => setShowMembers(true)} memberCount={!conversation.person && members.status === "ready" ? members.value.length : undefined} callControls={conversation.person ? calls.ready && <div className="chat-call-controls" role="group" aria-label="Direct message calls">
+      <ChatHeader conversation={conversation} titleRef={title} showMembers={permissions.includes("channel.member.list") ? () => setShowMembers(true) : undefined} memberCount={!conversation.person && members.status === "ready" ? members.value.length : undefined} callControls={conversation.person ? calls.ready && permissions.includes("call.start") && <div className="chat-call-controls" role="group" aria-label="Direct message calls">
         <IconButton icon="phone" label="Start voice call" disabled={meetingBusy} onClick={() => calls.start(id,"voice")} />
         <IconButton icon="video" label="Start video call" disabled={meetingBusy} onClick={() => calls.start(id,"video")} />
       </div> : meetingControls} />
@@ -442,17 +540,17 @@ function LiveConversation({ conversation, adapter, title, people, rememberMember
         <div>
           {sendError && <WorkspaceStatus error={sendError.error} retry={mayRetrySend(sendError.error) && !sending && draft.trim()
             ? () => { void send(); } : undefined} />}
-          <MessageComposer conversation={conversation} draft={draft} change={setDraft} send={() => { void send(); }} busy={sending} inputRef={composer} compact />
+          {permissions.includes("send") ? <MessageComposer conversation={conversation} draft={draft} change={setDraft} send={() => { void send(); }} busy={sending} inputRef={composer} compact /> : <p className="workspace-state">Read-only conversation</p>}
         </div>
       </>}
-      {showMembers && <Modal title="Conversation members" close={() => setShowMembers(false)}>
+      {showMembers && permissions.includes("channel.member.list") && <Modal title="Conversation members" close={() => setShowMembers(false)}>
         {members.status === "loading" && <WorkspaceStatus loading="Loading members…" />}
         {members.status === "error" && <WorkspaceStatus error={members.error} retry={reload} />}
         {members.status === "ready" && (members.value.length ?
-          <ul className="conversation-members">{members.value.map((person) => <li key={person.id}><Avatar person={person} />{person.name}</li>)}</ul> :
+          <ul className="conversation-members">{members.value.map((person) => <li key={person.id}><Avatar person={person} />{person.name}{person.roles?.slice(0,1).map(role=><RoleBadge key={role.name} {...role} />)}</li>)}</ul> :
           <p>No active members to display.</p>)}
         {!conversation.person && <ChannelMemberControls id={id} members={members.status === "ready" ? members.value : []}
-          adapter={adapter} changed={refreshMembers} left={onLeave} failure={checkSession} />}
+          adapter={adapter} changed={refreshMembers} left={onLeave} failure={checkSession} archive={archive} updateChannel={updateChannel} channel={conversation} />}
       </Modal>}
     </main>
   );

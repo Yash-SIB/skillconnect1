@@ -14,7 +14,7 @@ import (
 type meetingMedia interface {
 	PrepareMeeting(context.Context, string) error
 	CloseMeeting(context.Context, string) error
-	IssueMeeting(http.ResponseWriter, string, string, string, bool)
+	IssueMeeting(http.ResponseWriter, string, string, string, bool, bool)
 }
 
 type Channels struct {
@@ -186,7 +186,7 @@ func (s Channels) token(w http.ResponseWriter, r *http.Request, actor, id string
 		handleError(w, err)
 		return
 	}
-	s.Media.IssueMeeting(w, actor, name, id, meeting.Kind == "video")
+	s.Media.IssueMeeting(w, actor, name, id, meeting.Kind == "video", meeting.ScreenShare)
 }
 
 func (s Channels) end(w http.ResponseWriter, r *http.Request, actor, id string) {

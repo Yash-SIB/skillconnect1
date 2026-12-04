@@ -44,3 +44,6 @@ The [Go API guide](apps/api/README.md) covers the local PostgreSQL setup, migrat
 For the local two-employee messaging demo, see the [realtime MVP runbook](docs/realtime-mvp.md).
 
 The [channel meeting runbook](docs/channel-meetings.md) covers the authenticated three-employee workspace and group media setup.
+
+
+Go evaluates workspace roles after migration 0005. Provision an owner explicitly before administering the workspace or creating workspace-wide channels. See [RBAC administration](docs/rbac-administration.md).

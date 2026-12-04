@@ -98,12 +98,12 @@ export function useChannelMeeting(adapter: Adapter, selected: string, enabled: b
     dismiss: () => setNotice(""), leave: () => { setJoined(undefined); setError(""); } };
 }
 
-export function MeetingActions({ conversation, meetings, blocked }: {
-  conversation: Conversation; meetings: ReturnType<typeof useChannelMeeting>; blocked: boolean;
+export function MeetingActions({ conversation, meetings, blocked, canStart, canJoin }: {
+  conversation: Conversation; meetings: ReturnType<typeof useChannelMeeting>; blocked: boolean; canStart:boolean; canJoin:boolean;
 }) {
   const [camera, setCamera] = useState(false);
   const snapshot = meetings.selected;
-  if (!snapshot?.available) return null;
+  if (!snapshot?.available || (snapshot.meeting ? !canJoin : !canStart)) return null;
   const meeting = snapshot.meeting;
   const disabled = blocked || Boolean(meetings.joined) || meetings.busy;
   return <div className="meeting-actions">
@@ -151,7 +151,7 @@ function MeetingOverlay({ joined, adapter, leave, end, busy, error, failure }: {
     <section className="call-overlay meeting-overlay" aria-label="Channel meeting" hidden={hidden}>
       <header><div><h2>#{joined.channel} · {joined.meeting.kind} meeting</h2><p>Organizer {joined.meeting.organizer}</p></div>
         <button onClick={() => setHidden(true)}>Back to messages</button></header>
-      {connection ? <CallRoom connection={connection}>{(room, status) => <MeetingMedia room={room} status={status} joined={joined} />}</CallRoom> :
+      {connection ? <CallRoom connection={connection}>{(room, status) => <MeetingMedia room={room} status={status} joined={joined} canShare={connection.can_share_screen === true} />}</CallRoom> :
         <div role="status">{tokenError || "Joining meeting…"} {tokenError && <button onClick={() => { setTokenError(""); setAttempt(value => value + 1); }}>Retry join</button>}</div>}
       {error && <p role="alert">{error}</p>}
       <div className="meeting-exit">
@@ -162,7 +162,7 @@ function MeetingOverlay({ joined, adapter, leave, end, busy, error, failure }: {
   </>;
 }
 
-function MeetingMedia({ room, status, joined }: { room: Room; status: MediaJoinStatus; joined: JoinedMeeting }) {
+function MeetingMedia({ room, status, joined, canShare }: { room: Room; status: MediaJoinStatus; joined: JoinedMeeting; canShare: boolean }) {
   const connection = useConnectionState();
   const participants = useParticipants();
   const tracks = useTracks([Track.Source.Camera]);
@@ -178,7 +178,7 @@ function MeetingMedia({ room, status, joined }: { room: Room; status: MediaJoinS
     return () => { clearTimeout(first); clearInterval(timer); };
   }, [joined.meeting.created_at]);
   const connected = connection === ConnectionState.Connected;
-  const sharing = useScreenSharing(room, connected);
+  const sharing = useScreenSharing(room, connected,canShare);
   const reconnecting = connection === ConnectionState.Reconnecting || connection === ConnectionState.SignalReconnecting;
   const label = connected ? "Connected" : reconnecting ? "Reconnecting…" : status === "failed" ? "Could not connect to meeting media." :
     status === "joined" ? "Disconnected" : "Connecting…";

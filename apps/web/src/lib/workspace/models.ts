@@ -1,4 +1,6 @@
-export type Person = { id: string; name: string; initials: string; color: string; online?: boolean };
+import type { MemberRoleBadge } from "../api/models.ts";
+
+export type Person = { id: string; name: string; initials: string; color: string; online?: boolean; roles?: MemberRoleBadge[] };
 export type Conversation = { id: string; name: string; description: string; person?: Person; private?: boolean };
 export type Message = { id: string; author: Person; text: string; time: string; createdAt?: string; attachments?: string[] };
 

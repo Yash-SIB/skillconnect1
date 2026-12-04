@@ -24,7 +24,12 @@ func testGateway(t *testing.T) (*Gateway, string) {
 		host: "127.0.0.1:8080", origin: "http://127.0.0.1:8080",
 		accounts: map[string]account{"employee-a": {id: fixtureID, hash: sha256.Sum256(raw)}},
 		sessions: make(map[string]loginSession),
-		active:   func(_ context.Context, id string) (bool, error) { return id == fixtureID, nil },
+		active: func(_ context.Context, id string) (int64, error) {
+			if id == fixtureID {
+				return 0, nil
+			}
+			return -1, nil
+		},
 	}
 	return gateway, base64.RawURLEncoding.EncodeToString(raw)
 }
@@ -63,12 +68,12 @@ func TestLoginFailureStages(t *testing.T) {
 		t.Run(test.stage, func(t *testing.T) {
 			logs.Reset()
 			lookedUp := false
-			g.active = func(_ context.Context, id string) (bool, error) {
+			g.active = func(_ context.Context, id string) (int64, error) {
 				lookedUp = true
 				if id != fixtureID {
 					t.Fatal("unexpected lookup")
 				}
-				return false, test.lookupError
+				return -1, test.lookupError
 			}
 			res := httptest.NewRecorder()
 			g.Handler(http.NotFoundHandler()).ServeHTTP(res, g.signInRequest(test.account, test.key))
@@ -82,6 +87,33 @@ func TestLoginFailureStages(t *testing.T) {
 				t.Fatal("incorrect or non-minimal server diagnostics")
 			}
 		})
+	}
+}
+
+func TestSessionDoesNotSurviveReactivation(t *testing.T) {
+	g, key := testGateway(t)
+	var epoch int64
+	g.active = func(context.Context, string) (int64, error) { return epoch, nil }
+	issue := func() *http.Cookie {
+		t.Helper()
+		r := httptest.NewRecorder()
+		g.Handler(http.NotFoundHandler()).ServeHTTP(r, g.signInRequest("employee-a", key))
+		if r.Code != 200 {
+			t.Fatal("login failed")
+		}
+		return r.Result().Cookies()[0]
+	}
+	cookie := issue()
+	epoch = -1
+	if _, err := g.Verify(context.Background(), cookie.Value); err == nil {
+		t.Fatal("suspended session remained valid")
+	}
+	epoch = 2
+	if _, err := g.Verify(context.Background(), cookie.Value); err == nil {
+		t.Fatal("suspended session revived")
+	}
+	if _, err := g.Verify(context.Background(), issue().Value); err != nil {
+		t.Fatal("new session unavailable")
 	}
 }
 

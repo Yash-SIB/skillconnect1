@@ -91,7 +91,7 @@ function Face({ name }: { name: string }) {
   return <span className="call-avatar" aria-hidden="true">{name.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join("").toUpperCase()}</span>;
 }
 
-function CallMedia({ call, end, room, join, startCamera }: { call: Call; end: () => void; room: Room; startCamera: boolean; join: MediaJoinStatus }) {
+function CallMedia({ call, end, room, join, startCamera, canShare }: { call: Call; end: () => void; room: Room; startCamera: boolean; canShare: boolean; join: MediaJoinStatus }) {
   const connection = useConnectionState();
   const participants = useParticipants();
   const cameras = useTracks([Track.Source.Camera]);
@@ -113,7 +113,7 @@ function CallMedia({ call, end, room, join, startCamera }: { call: Call; end: ()
   const local = camera.enabled && cameras.find(({ participant }) => participant.isLocal);
   const me = participants.find(participant => participant.isLocal)?.name || "You";
   const connected = connection === ConnectionState.Connected;
-  const sharing = useScreenSharing(room, connected);
+  const sharing = useScreenSharing(room, connected,canShare);
   const status = connected ? (peerConnected ? "Connected" : "Waiting for " + call.peer) :
     (connection === ConnectionState.Reconnecting || connection === ConnectionState.SignalReconnecting) ? "Reconnecting…" :
     connection === ConnectionState.Disconnected && join === "failed" ? "Unable to connect to the call." :
@@ -167,7 +167,7 @@ function Media({ call, tab, end, startCamera }: { call: Call; tab: string; end: 
   }, [call.id, tab]);
   if (!connection) return <><p role="status">{error || "Connecting…"}</p><button onClick={end}>End call</button></>;
   return <CallRoom connection={connection}>{(room, join) =>
-    <CallMedia call={call} room={room} end={end} join={join} startCamera={startCamera} />}</CallRoom>;
+    <CallMedia call={call} room={room} end={end} join={join} startCamera={startCamera} canShare={connection.can_share_screen === true} />}</CallRoom>;
 }
 
 const statusLabels = { ended: "Call ended", missed: "Missed call", declined: "Call declined", cancelled: "Call cancelled" };

@@ -47,6 +47,7 @@ export function createWorkspaceSocket({
   let socket: SocketTransport | undefined;
   let running = false;
   let onChannelChanged: (() => void) | undefined;
+  let onPermissionsChanged: (() => void) | undefined;
   let onMeetingChanged: ((id: string) => void) | undefined;
   let onCallChanged: (() => void) | undefined;
   let status: SocketStatus = "disconnected";
@@ -158,6 +159,7 @@ export function createWorkspaceSocket({
         try {
           const value = JSON.parse(data);
           if (value?.version === 1 && value.type === "call.changed") { onCallChanged?.(); return; }
+          if (value?.version === 1 && value.type === "permissions.updated") { onPermissionsChanged?.(); return; }
           if (value?.version === 1 && (value.type === "channel.changed" || value.type === "conversation.changed")) { onChannelChanged?.(); return; }
           if (value?.version === 1 && value.type === "meeting.changed" && isSocketId(value.conversation_id)) {
             onMeetingChanged?.(value.conversation_id);
@@ -202,6 +204,10 @@ export function createWorkspaceSocket({
   }
 
   return {
+    watchPermissions(listener: () => void) {
+      onPermissionsChanged=listener;
+      return () => { if(onPermissionsChanged===listener)onPermissionsChanged=undefined; };
+    },
     watchChannels(listener: () => void) {
       onChannelChanged = listener;
       return () => { if (onChannelChanged === listener) onChannelChanged = undefined; };

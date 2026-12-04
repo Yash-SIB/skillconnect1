@@ -5,6 +5,7 @@ const paths = {
   home: <><path d="m3 10 9-7 9 7v10H3z"/><path d="M9 20v-6h6v6"/></>,
   files: <><rect x="7" y="7" width="13" height="14" rx="2"/><path d="M16 3H5a2 2 0 0 0-2 2v12M10 12h7m-7 4h5"/></>,
   grid: <><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></>,
+  shield: <><path d="M12 3 4.5 6v5c0 4.5 3 7.5 7.5 10 4.5-2.5 7.5-5.5 7.5-10V6L12 3Z"/><path d="m9 12 2 2 4-4"/></>,
   plus: <path d="M12 5v14M5 12h14"/>,
   chevron: <path d="m6 9 6 6 6-6"/>,
   hash: <path d="m10 3-4 18m12-18-4 18M4 9h16M3 15h16"/>,

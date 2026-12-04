@@ -6,6 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"skillconnect/api/internal/authz"
 	"skillconnect/api/internal/service"
 )
 
@@ -14,6 +15,9 @@ const messageColumns = `id::text, conversation_id::text, sender_id::text, client
 func (r Messaging) ListMessages(ctx context.Context, employeeID, conversationID string, before service.MessageCursor, limit int) ([]service.Message, error) {
 	var result []service.Message
 	err := pgx.BeginTxFunc(ctx, r.Pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		if err := authz.RequireConversation(ctx, tx, employeeID, conversationID, "read"); err != nil {
+			return err
+		}
 		access, err := requireConversationMember(ctx, tx, employeeID, conversationID)
 		if err != nil {
 			return err
@@ -39,6 +43,12 @@ func (r Messaging) CreateMessage(ctx context.Context, employeeID, conversationID
 	var message service.Message
 	var created bool
 	err := pgx.BeginTxFunc(ctx, r.Pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		if err := authz.ConversationLock(ctx, tx, conversationID); err != nil {
+			return err
+		}
+		if err := authz.RequireConversation(ctx, tx, employeeID, conversationID, "send"); err != nil {
+			return err
+		}
 		access, err := requireConversationMember(ctx, tx, employeeID, conversationID)
 		if err != nil {
 			return err

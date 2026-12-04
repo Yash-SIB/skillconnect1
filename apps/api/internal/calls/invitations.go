@@ -11,6 +11,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"skillconnect/api/internal/auth"
+	"skillconnect/api/internal/authz"
+	"skillconnect/api/internal/service"
 )
 
 type Invitations struct {
@@ -31,7 +33,7 @@ type invitation struct {
 }
 
 const columns = "id::text, conversation_id::text, caller_id::text, callee_id::text, caller_tab, coalesce(callee_tab,''), kind, status"
-const eligible = "SELECT 1 FROM call_dm_members d WHERE d.conversation_id=c.conversation_id AND ((d.low_id=c.caller_id AND d.high_id=c.callee_id) OR (d.high_id=c.caller_id AND d.low_id=c.callee_id))"
+const eligible = "SELECT 1 FROM call_dm_members d WHERE d.conversation_id=c.conversation_id AND ((d.low_id=c.caller_id AND d.high_id=c.callee_id) OR (d.high_id=c.caller_id AND d.low_id=c.callee_id)) AND rbac_conversation_can(c.caller_id,c.conversation_id,'call.join') AND rbac_conversation_can(c.callee_id,c.conversation_id,'call.join')"
 
 func scan(row pgx.Row) (invitation, error) {
 	var c invitation
@@ -108,8 +110,22 @@ func (s Invitations) start(w http.ResponseWriter, r *http.Request) {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(746360811)"); err != nil {
 			return err
 		}
+		if err := authz.ConversationLock(ctx, tx, dm); err != nil {
+			if errors.Is(err, service.ErrNotFound) {
+				status = 404
+				return nil
+			}
+			return err
+		}
+		if err := authz.RequireConversation(ctx, tx, p.EmployeeID, dm, "call.start"); err != nil {
+			if errors.Is(err, service.ErrNotFound) {
+				status = 404
+				return nil
+			}
+			return err
+		}
 		var peer string
-		err := tx.QueryRow(ctx, "SELECT CASE WHEN low_id=$1 THEN high_id ELSE low_id END FROM call_dm_members WHERE conversation_id=$2 AND $1 IN (low_id,high_id)", p.EmployeeID, dm).Scan(&peer)
+		err := tx.QueryRow(ctx, "SELECT CASE WHEN low_id=$1 THEN high_id ELSE low_id END FROM call_dm_members WHERE conversation_id=$2 AND $1 IN (low_id,high_id) AND rbac_conversation_can(CASE WHEN low_id=$1 THEN high_id ELSE low_id END,$2,'call.accept') AND rbac_conversation_can(CASE WHEN low_id=$1 THEN high_id ELSE low_id END,$2,'call.join')", p.EmployeeID, dm).Scan(&peer)
 		if errors.Is(err, pgx.ErrNoRows) {
 			status = 404
 			return nil
@@ -137,7 +153,7 @@ func (s Invitations) start(w http.ResponseWriter, r *http.Request) {
 			status = 409
 			return nil
 		}
-		c, err = scan(tx.QueryRow(ctx, "INSERT INTO calls(id,conversation_id,caller_id,callee_id,caller_tab,kind,status) VALUES($1,$2,$3,$4,$5,$6,'ringing') RETURNING "+columns, input.ID, dm, p.EmployeeID, peer, tab, input.Kind))
+		c, err = scan(tx.QueryRow(ctx, "INSERT INTO calls(id,conversation_id,caller_id,callee_id,caller_tab,kind,status,caller_screen_granted,callee_screen_granted) VALUES($1,$2,$3,$4,$5,$6,'ringing',false,false) RETURNING "+columns, input.ID, dm, p.EmployeeID, peer, tab, input.Kind))
 		if err == nil {
 			changed, status = true, 201
 		}
@@ -199,6 +215,13 @@ func (s Invitations) action(w http.ResponseWriter, r *http.Request) {
 	status := 503
 	changed := false
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		if err := lockCallWorkspace(ctx, tx, id, p.EmployeeID); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				status = 404
+				return nil
+			}
+			return err
+		}
 		row, err := scan(tx.QueryRow(ctx, "SELECT "+columns+" FROM calls c WHERE id=$1 AND $2 IN(caller_id,callee_id) AND EXISTS("+eligible+") FOR UPDATE", id, p.EmployeeID))
 		if errors.Is(err, pgx.ErrNoRows) {
 			status = 404
@@ -208,6 +231,17 @@ func (s Invitations) action(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		c = row
+		permission := "call.end"
+		if action == "accept" {
+			permission = "call.accept"
+		}
+		if err := authz.RequireConversation(ctx, tx, p.EmployeeID, c.ConversationID, permission); err != nil {
+			if errors.Is(err, service.ErrNotFound) {
+				status = 404
+				return nil
+			}
+			return err
+		}
 		next, expected, allowed := "", "", false
 		switch action {
 		case "accept":
@@ -271,8 +305,22 @@ func (s Invitations) action(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s Invitations) token(w http.ResponseWriter, r *http.Request, id, callID, tab string) {
-	var name string
-	err := s.Pool.QueryRow(r.Context(), "SELECT u.display_name FROM calls c JOIN users u ON u.id=$2 WHERE c.id=$1 AND c.status='accepted' AND ((c.caller_id=$2 AND c.caller_tab=$3) OR (c.callee_id=$2 AND c.callee_tab=$3)) AND EXISTS("+eligible+")", callID, id, tab).Scan(&name)
+	ctx := r.Context()
+	var name, kind string
+	var screen bool
+	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		if err := lockCallWorkspace(ctx, tx, callID, id); err != nil {
+			return err
+		}
+		err := tx.QueryRow(ctx, "SELECT u.display_name,c.kind,rbac_conversation_can($2,c.conversation_id,'call.screen_share') FROM calls c JOIN users u ON u.id=$2 WHERE c.id=$1 AND c.status='accepted' AND ((c.caller_id=$2 AND c.caller_tab=$3) OR (c.callee_id=$2 AND c.callee_tab=$3)) AND EXISTS("+eligible+") FOR UPDATE OF c", callID, id, tab).Scan(&name, &kind, &screen)
+		if err != nil {
+			return err
+		}
+		if screen {
+			_, err = tx.Exec(ctx, "UPDATE calls SET caller_screen_granted=caller_screen_granted OR caller_id=$2,callee_screen_granted=callee_screen_granted OR callee_id=$2 WHERE id=$1", callID, id)
+		}
+		return err
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		fail(w, 404)
 		return
@@ -281,11 +329,20 @@ func (s Invitations) token(w http.ResponseWriter, r *http.Request, id, callID, t
 		fail(w, 503)
 		return
 	}
-	s.Media.issue(w, id, name, "skillconnect-call-"+callID)
+	s.Media.issueRoom(w, id, name, "skillconnect-call-"+callID, 2, kind == "video", screen)
+}
+
+func lockCallWorkspace(ctx context.Context, tx pgx.Tx, id, actor string) error {
+	var workspace string
+	err := tx.QueryRow(ctx, "SELECT d.workspace_id::text FROM calls c JOIN conversations d ON d.id=c.conversation_id WHERE c.id=$1 AND $2 IN(c.caller_id,c.callee_id)", id, actor).Scan(&workspace)
+	if err != nil {
+		return err
+	}
+	return authz.Lock(ctx, tx, workspace, false)
 }
 
 func (s Invitations) retireUnavailable(ctx context.Context) {
-	rows, err := s.Pool.Query(ctx, "UPDATE calls c SET status='ended',ended_at=now() WHERE c.status='accepted' AND (c.answered_at<now()-interval '2 hours' OR NOT EXISTS("+eligible+")) RETURNING caller_id::text,callee_id::text")
+	rows, err := s.Pool.Query(ctx, "UPDATE calls c SET status='ended',ended_at=now() WHERE c.status='accepted' AND (c.answered_at<now()-interval '2 hours' OR NOT EXISTS("+eligible+") OR (c.caller_screen_granted AND NOT rbac_conversation_can(c.caller_id,c.conversation_id,'call.screen_share')) OR (c.callee_screen_granted AND NOT rbac_conversation_can(c.callee_id,c.conversation_id,'call.screen_share'))) RETURNING caller_id::text,callee_id::text")
 	if err != nil {
 		return
 	}

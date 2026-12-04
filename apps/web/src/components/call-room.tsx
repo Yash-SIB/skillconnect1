@@ -2,7 +2,7 @@ import { RoomContext } from "@livekit/components-react";
 import { Room } from "livekit-client";
 import { useEffect, useState, type ReactNode } from "react";
 
-export type RoomConnection = { token: string; url: string };
+export type RoomConnection = { token: string; url: string; can_share_screen?: boolean };
 export type MediaJoinStatus = "joining" | "joined" | "failed";
 
 export function isRoomConnection(value: unknown): value is RoomConnection {
