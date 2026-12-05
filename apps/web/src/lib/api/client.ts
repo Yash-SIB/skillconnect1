@@ -35,7 +35,7 @@ function conversation(value: unknown): value is ApiConversation {
 }
 
 function member(value: unknown): value is ApiMember {
-  return record(value) && typeof value.id === "string" && typeof value.display_name === "string" && (value.roles === undefined || (Array.isArray(value.roles) &&
+  return record(value) && typeof value.id === "string" && typeof value.display_name === "string" && (value.availability === undefined || value.availability === "active" || value.availability === "away") && (value.roles === undefined || (Array.isArray(value.roles) &&
     value.roles.every(role => record(role) && typeof role.name === "string" && typeof role.color === "string" && /^#[0-9a-f]{6}$/i.test(role.color))));
 }
 

@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { setupTasks, type Conversation, type Panel, type Person, type Task } from "@/lib/workspace/models";
 import { appIds, AppIcon, demoApps } from "./apps";
 import { Icon, type IconName } from "./icon";
@@ -29,9 +29,9 @@ function AdminRailButton({ active, checking, open }: AdminNavigation) {
   </>;
 }
 
-export function NavigationRail({ profile, open, home, sidebar, administration }: {
+export function NavigationRail({ profile, open, home, sidebar, administration, employeeMenu }: {
   profile?: Person; open?: OpenPanel; home: () => void;
-  sidebar?: { expanded: boolean; toggle: () => void }; administration?: AdminNavigation;
+  sidebar?: { expanded: boolean; toggle: () => void }; administration?: AdminNavigation; employeeMenu?: ReactNode;
 }) {
   const links: { icon: IconName; label: string; action: () => void }[] = [
     { icon: "home", label: "Home", action: home },
@@ -50,6 +50,7 @@ export function NavigationRail({ profile, open, home, sidebar, administration }:
         <span className="rail-link-icon"><Icon name="menu" /></span><span className="rail-link-label">Sidebar</span>
       </button>}
       {administration && <AdminRailButton {...administration} />}
+      {employeeMenu && <div className="rail-bottom">{employeeMenu}</div>}
       {open && profile && <div className="rail-bottom">
         <IconButton icon="plus" label="Add workspace" className="add-workspace" onClick={() => open("workspace")} />
         <button type="button" className="profile-button" onClick={() => open("profile")} aria-label="Profile settings"><Avatar person={profile} status /></button>

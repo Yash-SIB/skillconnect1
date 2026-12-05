@@ -28,6 +28,7 @@ import (
 const Workspace = "f0000000-0000-4000-8000-000000000001"
 const cookieName = "skillconnect-mvp"
 const sessionAge = 2 * time.Hour
+const sessionsPerEmployee = 5
 
 var errDenied = errors.New("invalid MVP session")
 
@@ -41,18 +42,20 @@ type loginSession struct {
 	digest    [32]byte
 	expires   time.Time
 	epoch     int64
+	order     uint64
 }
 
 type Gateway struct {
-	accounts map[string]account
-	active   func(context.Context, string) (int64, error)
-	origin   string
-	host     string
-	proxy    *httputil.ReverseProxy
-	mu       sync.Mutex
-	sessions map[string]loginSession
-	window   time.Time
-	attempts int
+	accounts        map[string]account
+	active          func(context.Context, string) (int64, error)
+	origin          string
+	host            string
+	proxy           *httputil.ReverseProxy
+	mu              sync.Mutex
+	sessions        map[string]loginSession
+	sessionSequence uint64
+	window          time.Time
+	attempts        int
 }
 
 func loopbackAddress(address string) bool {
@@ -162,7 +165,55 @@ func (g *Gateway) Verify(ctx context.Context, token string) (auth.Principal, err
 	if epoch, err := g.active(ctx, matched.principal.EmployeeID); err != nil || epoch < 0 || epoch != matched.epoch {
 		return auth.Principal{}, errDenied
 	}
+	g.mu.Lock()
+	current, valid := g.sessions[matched.principal.SessionID]
+	g.mu.Unlock()
+	if !valid || !current.expires.After(time.Now()) {
+		return auth.Principal{}, errDenied
+	}
 	return matched.principal, nil
+}
+
+func (g *Gateway) revokeCookie(request *http.Request) {
+	cookie, err := request.Cookie(cookieName)
+	if err != nil {
+		return
+	}
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(cookie.Value)
+	if err != nil || len(raw) != 32 || len(cookie.Value) != 43 {
+		return
+	}
+	digest := sha256.Sum256(raw)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for id, session := range g.sessions {
+		if subtle.ConstantTimeCompare(digest[:], session.digest[:]) == 1 {
+			delete(g.sessions, id)
+		}
+	}
+}
+
+func (g *Gateway) addSession(session loginSession, now time.Time) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var oldest loginSession
+	count := 0
+	for id, existing := range g.sessions {
+		if !existing.expires.After(now) {
+			delete(g.sessions, id)
+		} else if existing.principal.EmployeeID == session.principal.EmployeeID {
+			count++
+			if oldest.order == 0 || existing.order < oldest.order {
+				oldest = existing
+			}
+		}
+	}
+	if count >= sessionsPerEmployee {
+		delete(g.sessions, oldest.principal.SessionID)
+	}
+	g.sessionSequence++
+	session.order = g.sessionSequence
+	g.sessions[session.principal.SessionID] = session
 }
 
 func (g *Gateway) allowAttempt() bool {
@@ -239,12 +290,12 @@ func (g *Gateway) login(w http.ResponseWriter, r *http.Request) {
 		jsonResponse(w, 503, nil)
 		return
 	}
-	g.mu.Lock()
-	g.sessions[entry.id] = loginSession{
+	g.revokeCookie(r)
+	now := time.Now()
+	g.addSession(loginSession{
 		principal: auth.Principal{EmployeeID: entry.id, SessionID: hex.EncodeToString(sessionID[:])},
-		digest:    sha256.Sum256(token[:]), expires: time.Now().Add(sessionAge), epoch: epoch,
-	}
-	g.mu.Unlock()
+		digest:    sha256.Sum256(token[:]), expires: now.Add(sessionAge), epoch: epoch,
+	}, now)
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: base64.RawURLEncoding.EncodeToString(token[:]), Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: int(sessionAge.Seconds())})
 	jsonResponse(w, 200, map[string]bool{"ok": true})
 }
@@ -283,19 +334,7 @@ func (g *Gateway) Handler(api http.Handler) http.Handler {
 				}
 				jsonResponse(w, 200, map[string]string{"workspaceId": Workspace})
 			case path == "/api/mvp/logout" && r.Method == http.MethodPost:
-				if cookie != nil {
-					raw, err := base64.RawURLEncoding.Strict().DecodeString(cookie.Value)
-					if err == nil && len(raw) == 32 {
-						digest := sha256.Sum256(raw)
-						g.mu.Lock()
-						for id, s := range g.sessions {
-							if subtle.ConstantTimeCompare(digest[:], s.digest[:]) == 1 {
-								delete(g.sessions, id)
-							}
-						}
-						g.mu.Unlock()
-					}
-				}
+				g.revokeCookie(r)
 				http.SetCookie(w, &http.Cookie{Name: cookieName, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: -1})
 				jsonResponse(w, 200, map[string]bool{"ok": true})
 			default:

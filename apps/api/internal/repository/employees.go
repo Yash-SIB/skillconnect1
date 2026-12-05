@@ -17,7 +17,7 @@ func (r Messaging) ListEmployees(ctx context.Context, employee, workspace, term 
 		if err := authz.Require(ctx, tx, employee, "dm.discover_members", authz.Scope{Workspace: workspace}); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT u.id::text,u.display_name,rbac_badges(u.id,w.workspace_id)
+		rows, err := tx.Query(ctx, `SELECT u.id::text,u.display_name,rbac_badges(u.id,w.workspace_id),''
             FROM workspace_members w JOIN users u ON u.id=w.user_id
             WHERE w.workspace_id=$1 AND w.user_id<>$2 AND w.removed_at IS NULL AND NOT w.rbac_suspended AND u.disabled_at IS NULL
             AND rbac_can(u.id,w.workspace_id,'dm.read') AND strpos(lower(u.display_name),lower($3))>0

@@ -158,10 +158,10 @@ func (r Messaging) ListMembers(ctx context.Context, employeeID, conversationID s
 			return err
 		}
 		rows, err := tx.Query(ctx, `
-			SELECT u.id::text, u.display_name,rbac_badges(u.id,m.workspace_id)
+			SELECT u.id::text, u.display_name,rbac_badges(u.id,m.workspace_id),coalesce(p.availability,'active')
 			FROM conversation_members m
 			JOIN workspace_members wm ON wm.workspace_id = m.workspace_id AND wm.user_id = m.user_id
-			JOIN users u ON u.id = m.user_id
+			JOIN users u ON u.id = m.user_id LEFT JOIN employee_profiles p ON p.user_id=u.id
 			WHERE m.workspace_id = $1 AND m.conversation_id = $2 AND m.left_at IS NULL
 			AND wm.removed_at IS NULL AND NOT wm.rbac_suspended AND u.disabled_at IS NULL
 			AND rbac_conversation_can(u.id,m.conversation_id,'view')

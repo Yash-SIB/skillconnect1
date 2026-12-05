@@ -73,6 +73,23 @@ Forwarding copies a text snapshot and server-derived sender attribution. It requ
 
 Errors use the shape `{"error":{"code":"not_found","message":"Resource not found"}}`. Statuses include 400 for validation, 401 for invalid or missing authentication, 403 for an unavailable workspace membership or inactive DM peer on send, 404 for a missing or inaccessible conversation or DM peer on creation, 409 for conflicts, 413 for an oversized body, and 415 for an unsupported content type. 500 and 503 return generic messages.
 
+## Employee profile and notifications
+
+All routes require an authenticated employee and active membership in `workspace_id`. Existing same-origin session and write-origin protections still apply.
+
+| Route | Request and response |
+| --- | --- |
+| `GET /api/v1/me/profile` | Own profile, contact details, workspace joining date, department names, timezone, and notification preference |
+| `PATCH /api/v1/me/profile` | Editable strings only, from `display_name`, `status`, `phone`, `biography`, and `timezone`. Returns updated own profile. Empty optional contact/status text clears the field |
+| `GET /api/v1/members/{id}/profile` | Requires `conversation_id` in the same workspace. The caller must be allowed to read it and the subject must be allowed to view it. Returns only `id`, `display_name`, `availability`, and `status` |
+| `PUT /api/v1/me/availability` | `{"availability":"away"}` (or `active`). Returns updated own profile |
+| `GET /api/v1/me/notifications` | `{"paused_until":null}` or a future UTC timestamp |
+| `PUT /api/v1/me/notifications/pause` | `{"paused_until":"<RFC3339 instant>"}` within 30 days. Returns the pause state |
+| `DELETE /api/v1/me/notifications/pause` | Resumes alert presentation and returns `{"paused_until":null}` |
+| `GET /api/v1/me/roles` | Read-only list of `assignment_id`, `name`, `scope`, and `scope_name`. Existing `GET /api/v1/me/permissions` returns effective workspace grants |
+
+Personal state emits `{"version":1,"type":"profile.changed"}` only to that employee's authenticated sockets after commit. Public edits also emit `{"version":1,"type":"conversation.profiles_changed","conversation_id":"<uuid>"}` to authorized subscribers. Both are invalidations. Clients reload through authorized REST. See [employee profile verification](employee-profile.md).
+
 ## Real-time delivery
 
 ### Connect and subscribe

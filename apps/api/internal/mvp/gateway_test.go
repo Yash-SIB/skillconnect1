@@ -117,6 +117,54 @@ func TestSessionDoesNotSurviveReactivation(t *testing.T) {
 	}
 }
 
+func TestEmployeeSessionsRotateIndependentlyAndRemainBounded(t *testing.T) {
+	g, key := testGateway(t)
+	handler := g.Handler(http.NotFoundHandler())
+	ctx := context.Background()
+	login := func(previous *http.Cookie) *http.Cookie {
+		t.Helper()
+		req := g.signInRequest("employee-a", key)
+		if previous != nil {
+			req.AddCookie(previous)
+		}
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		if res.Code != 200 || len(res.Result().Cookies()) != 1 {
+			t.Fatal("login failed")
+		}
+		return res.Result().Cookies()[0]
+	}
+	first, second := login(nil), login(nil)
+	one, err := g.Verify(ctx, first.Value)
+	two, err2 := g.Verify(ctx, second.Value)
+	if err != nil || err2 != nil || one.SessionID == two.SessionID || one.EmployeeID != two.EmployeeID {
+		t.Fatal("employee sessions were not separately authenticated")
+	}
+	rotated := login(first)
+	if _, err := g.Verify(ctx, first.Value); err == nil {
+		t.Fatal("login reused the session presented by that browser")
+	}
+	logout := httptest.NewRequest(http.MethodPost, g.origin+"/api/mvp/logout", nil)
+	logout.Header.Set("Origin", g.origin)
+	logout.AddCookie(rotated)
+	handler.ServeHTTP(httptest.NewRecorder(), logout)
+	if _, err := g.Verify(ctx, rotated.Value); err == nil {
+		t.Fatal("logged-out session remained active")
+	}
+	if _, err := g.Verify(ctx, second.Value); err != nil {
+		t.Fatal("logging out one browser signed out another")
+	}
+	for range sessionsPerEmployee {
+		login(nil)
+	}
+	if len(g.sessions) != sessionsPerEmployee {
+		t.Fatalf("session cap was not enforced: %d", len(g.sessions))
+	}
+	if _, err := g.Verify(ctx, second.Value); err == nil {
+		t.Fatal("oldest session survived eviction")
+	}
+}
+
 func TestLoginGatewaySessionLifecycle(t *testing.T) {
 	g, key := testGateway(t)
 	const sessionPath = "/api/mvp/session"

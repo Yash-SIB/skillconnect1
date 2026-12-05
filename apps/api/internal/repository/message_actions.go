@@ -56,11 +56,11 @@ func (r Messaging) ChangeMessage(ctx context.Context, employee, conversation, id
 		if err := authz.RequireConversation(ctx, tx, employee, conversation, permission); err != nil {
 			return err
 		}
-		var author string
+		var author, originalBody string
 		var revision int
 		var forwarded bool
-		err := tx.QueryRow(ctx, `SELECT sender_id::text,action_version,forwarded_from_id IS NOT NULL FROM messages WHERE conversation_id=$1
-			AND id=$2 AND deleted_at IS NULL FOR NO KEY UPDATE`, conversation, id).Scan(&author, &revision, &forwarded)
+		err := tx.QueryRow(ctx, `SELECT sender_id::text,action_version,forwarded_from_id IS NOT NULL,body FROM messages WHERE conversation_id=$1
+			AND id=$2 AND deleted_at IS NULL FOR NO KEY UPDATE`, conversation, id).Scan(&author, &revision, &forwarded, &originalBody)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return service.ErrNotFound
 		}
@@ -77,7 +77,7 @@ func (r Messaging) ChangeMessage(ctx context.Context, employee, conversation, id
 			_, err = tx.Exec(ctx, `UPDATE messages SET body='',forwarded_author=CASE WHEN forwarded_from_id IS NULL THEN NULL ELSE '' END,
 				original_body_hash=NULL,deleted_at=clock_timestamp(),action_version=action_version+1 WHERE id=$1`, id)
 		} else {
-			if err := validateMessageMentions(ctx, tx, employee, conversation, input.Body); err != nil {
+			if err := validateMessageMentions(ctx, tx, employee, conversation, input.Body, originalBody); err != nil {
 				return err
 			}
 			_, err = tx.Exec(ctx, `UPDATE messages SET original_body_hash=coalesce(original_body_hash,sha256(convert_to(body,'UTF8'))),
