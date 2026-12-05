@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { verifyAdministration, verifyAdminRevocation, verifyNoAdmin } from "./admin-ui.integration.mjs";
+import { verifyMessageActions } from "./message-actions.integration.mjs";
+import { verifyRichComposer } from "./rich-composer.integration.mjs";
 
 const origin = process.env.MVP_TEST_ORIGIN ?? "http://127.0.0.1:8080";
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
@@ -20,8 +22,9 @@ const db = new URL(process.env.TEST_DATABASE_URL ?? "invalid:");
 assert.ok(binary && keys.every((key) => /^[A-Za-z0-9_-]{43}$/.test(key)));
 assert.equal(db.hostname, "127.0.0.1");
 const adminOnly = process.env.MVP_TEST_ADMIN_UI === "true";
-assert.equal(db.pathname, adminOnly ? "/skillconnect_rbac_test" : "/skillconnect_mvp");
-if (adminOnly) assert.ok(process.env.MVP_TEST_ORIGIN && new URL(origin).port !== "8080", "use a separate test gateway port");
+const messageActionsOnly = process.env.MVP_TEST_MESSAGE_ACTIONS === "true";
+assert.equal(db.pathname, adminOnly || messageActionsOnly ? "/skillconnect_rbac_test" : "/skillconnect_mvp");
+if (adminOnly || messageActionsOnly) assert.ok(process.env.MVP_TEST_ORIGIN && new URL(origin).port !== "8080", "use a separate test gateway port");
 
 const children = [];
 async function until(check, label) {
@@ -52,9 +55,19 @@ async function browser(executable) {
   let meetingSignals = 0;
   let duplicateKeyWarnings = 0;
   let clientErrors = 0;
+  let failingMethod;
   socket.onmessage = ({ data }) => {
     const response = JSON.parse(data);
     pending.get(response.id)?.(response);
+    if (response.method === "Fetch.requestPaused") {
+      const { requestId, request } = response.params;
+      if (request.method !== failingMethod) {
+        void call("Fetch.continueRequest", { requestId });
+      } else {
+        failingMethod = undefined;
+        void call("Fetch.fulfillRequest", { requestId, responseCode: 503 }).then(() => call("Fetch.disable"));
+      }
+    }
     if (response.method === "Runtime.exceptionThrown" || (response.method === "Runtime.consoleAPICalled" && response.params.type === "error")) clientErrors++;
     if (response.method === "Runtime.consoleAPICalled" && response.params.args.some(arg => typeof arg.value === "string" && arg.value.includes("two children with the same key"))) duplicateKeyWarnings++;
     if (response.method === "Network.webSocketFrameReceived" &&
@@ -107,7 +120,11 @@ async function browser(executable) {
       }
     };
   }).toString() + ")()", runImmediately: true });
-  return { run, go, shows, click, call, callSignals: () => callSignals, meetingSignals: () => meetingSignals, duplicateKeyWarnings: () => duplicateKeyWarnings, clientErrors: () => clientErrors, close: () => socket.close() };
+  async function failNextRequest(method, urlPattern) {
+    failingMethod = method;
+    await call("Fetch.enable", { patterns: [{ urlPattern, requestStage: "Request" }] });
+  }
+  return { run, go, shows, click, call, failNextRequest, callSignals: () => callSignals, meetingSignals: () => meetingSignals, duplicateKeyWarnings: () => duplicateKeyWarnings, clientErrors: () => clientErrors, close: () => socket.close() };
 }
 
 async function choose(browser) {
@@ -120,7 +137,7 @@ async function choose(browser) {
     }, "channel navigation");
     await browser.click("general");
     await until(async () => {
-      if (await browser.run("Boolean(document.querySelector('textarea'))")) return true;
+      if (await browser.run("Boolean(document.querySelector('.composer .tiptap'))")) return true;
       await needsRetry();
       return false;
     }, "message composer");
@@ -148,12 +165,16 @@ async function login(browser, account, key, retry = true, selectGeneral = true) 
   }
   if (selectGeneral) await choose(browser);
 }
+async function fillEditor(browser, selector, body) {
+  await browser.call("Page.bringToFront");
+  await browser.run("(() => {const field=document.querySelector(" + JSON.stringify(selector) + "); field.focus();if(field instanceof HTMLInputElement||field instanceof HTMLTextAreaElement)field.select();else getSelection().selectAllChildren(field);return true;})()");
+  await browser.call("Input.insertText", { text: body });
+}
 async function send(browser, body, enter = false) {
-  await until(() => browser.run("Boolean(document.querySelector('.composer textarea'))"), "authorized message composer");
-  await browser.run("(() => { const field = document.querySelector('textarea'); const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; setter.call(field," +
-    JSON.stringify(body) + "); field.dispatchEvent(new Event('input',{bubbles:true})); return true; })()");
+  await until(() => browser.run("Boolean(document.querySelector('.composer .tiptap'))"), "authorized message composer");
+  await fillEditor(browser, ".composer .tiptap", body);
   await until(() => browser.run("Array.from(document.querySelectorAll('button')).some(b=>b.getAttribute('aria-label')==='Send message' && !b.disabled)"), "send enabled");
-  if (enter) await browser.run("document.querySelector('textarea').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))");
+  if (enter) await browser.run("document.querySelector('.composer .tiptap').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))");
   else await browser.run("document.querySelector('button[aria-label=\"Send message\"]').click(); true");
 }
 async function takeScreenshot(browser, name) {
@@ -179,6 +200,18 @@ function membership(value) {
 
 let a, b, c;
 async function runScenarios() {
+  if (messageActionsOnly) {
+    assert.ok(thirdKey, "configure the third fixture employee");
+    a = await browser(binary);
+    b = await browser(edgeBinary ?? binary);
+    c = await browser(process.env.MVP_TEST_BRAVE ?? binary);
+    await login(a, "employee-a", keys[0]);
+    await login(b, "employee-b", keys[1]);
+    await login(c, "employee-c", thirdKey, true, false);
+    await verifyRichComposer(a, b, c, until, choose, fillEditor);
+    await verifyMessageActions(a, b, c, until, send, fillEditor);
+    return;
+  }
   if (adminOnly) {
     assert.ok(thirdKey, "configure the third fixture employee");
     a = await browser(binary);
@@ -229,10 +262,10 @@ async function runScenarios() {
   await choose(a);
   await until(() => a.run("getComputedStyle(document.querySelector('#workspace-sidebar')).display === 'none'"), "narrow sidebar closes after selection");
   await a.call("Emulation.clearDeviceMetricsOverride");
-  await a.run("document.querySelector('textarea').focus()");
+  await a.run("document.querySelector('.composer .tiptap').focus()");
   await a.call("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers: 8, text: "\r" });
   await a.call("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers: 8 });
-  assert.equal(await a.run("document.querySelector('textarea').value"), "\n");
+  assert.equal(await a.run("Boolean(document.querySelector('.composer .tiptap br'))"), true);
   const messageA = "Hello from Employee A";
   const messageB = "Hello from Employee B";
   assert.equal(await b.shows(messageA), false, "use a fresh fixture database");
@@ -276,7 +309,7 @@ async function runScenarios() {
     const pickDM = () => a.run("Array.from(document.querySelectorAll('.conversation-row')).find(row=>/Direct message|Employee B/.test(row.textContent))?.click(); true");
     await pickDM();
     await renderedConversation(a, "Employee B");
-    await until(() => a.run("Boolean(document.querySelector('.composer textarea'))"), "DM composer");
+    await until(() => a.run("Boolean(document.querySelector('.composer .tiptap'))"), "DM composer");
     await send(a, "Direct message from Employee A");
     await until(() => a.shows("Direct message from Employee A"), "real DM message rendered");
     assert.equal(await b.shows("Direct message from Employee A"), false, "DM stayed out of the active channel");
@@ -545,7 +578,7 @@ async function runScenarios() {
     const selectEngineering = async browser => {
       await until(() => browser.run("Array.from(document.querySelectorAll('.conversation-row > span:first-of-type')).some(x=>x.textContent==='engineering')"), "engineering is visible");
       await browser.click("engineering");
-      await until(() => browser.run("document.querySelector('.chat-title h1')?.textContent === 'engineering' && Boolean(document.querySelector('.composer textarea'))"), "engineering composer");
+      await until(() => browser.run("document.querySelector('.chat-title h1')?.textContent === 'engineering' && Boolean(document.querySelector('.composer .tiptap'))"), "engineering composer");
     };
     await Promise.all([selectEngineering(b), selectEngineering(c)]);
     const body = "Engineering channel message from Employee A";

@@ -6,7 +6,7 @@ import { createAdministration, type ChannelPolicy, type Department } from "@/lib
 import { Administration, adminSections, RoleBadge, type AdministrationHandle } from "./administration";
 import { ApiError } from "@/lib/api/client";
 import { workspaceChildKey } from "@/lib/workspace/administration-form";
-import type { ApiConversation, ApiMessage, ApiMessagePage, SendMessageRequest } from "@/lib/api/models";
+import type { ApiConversation, ApiMessage, ApiMessagePage, PersonalItem, SendMessageRequest, UnreadMarker } from "@/lib/api/models";
 import { createApiWorkspace, displayConversation, displayMessage } from "@/lib/workspace/api-adapter";
 import { appendOlder, mergeMessages, reconcileRecovery, recoverHistory } from "@/lib/workspace/history";
 import type { Conversation, Person } from "@/lib/workspace/models";
@@ -18,7 +18,12 @@ import { DirectMessagePicker } from "./direct-message-picker";
 import { CallSurface, useCalls } from "./direct-call";
 import { ChannelDirectory, ChannelMemberControls } from "./channel-tools";
 import { MeetingActions, MeetingSurface, useChannelMeeting } from "./channel-meeting";
-import { MessageComposer } from "./composer";
+import { RichComposer } from "./rich-composer";
+import { messageCanSend, messagePlainText } from "@/lib/rich-message";
+import { isSocketId } from "@/lib/api/events";
+import { MessageActions, MessageEditForm, messageActionError } from "./message-actions";
+import { PersonalMessages } from "./message-personal";
+import { MessageContent } from "./message-content";
 import { Modal } from "./dialogs";
 import { NavigationRail, WorkspaceSidebar } from "./navigation";
 import { LiveWorkspaceBar } from "./live-workspace-bar";
@@ -50,6 +55,9 @@ function LiveGate({ loginRequired }: { loginRequired: boolean }) {
 
 type Adapter = ReturnType<typeof createApiWorkspace>;
 type WorkspaceSocket = ReturnType<typeof createWorkspaceSocket>;
+const emptyPersonal: PersonalItem[] = [];
+type LiveDraft = { body: string; parent?: string };
+const noMentionMembers: Person[] = [];
 const emptyPeople = new Map<string, Person>();
 const narrowWorkspace = "(max-width: 920px)";
 const isNarrow = () => window.matchMedia(narrowWorkspace).matches;
@@ -86,8 +94,16 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
   const [adminOpen, setAdminOpen] = useState(false);
   const adminPanel = useRef<AdministrationHandle>(null);
   const narrow = useSyncExternalStore(watchWidth, isNarrow, () => false);
-  const [conversationPermissions,setConversationPermissions] = useState<{id:string;value:string[]}>();
+  const [conversationPermissions,setConversationPermissions] = useState<{id:string;value:string[];revision:number}>();
   const [selected, setSelected] = useState("");
+  const [target, setTarget] = useState<{ conversation: string; id: string }>();
+  const [personalOpen, setPersonalOpen] = useState(false);
+  const [personal, setPersonal] = useState<PersonalItem[]>();
+  const [personalFailed, setPersonalFailed] = useState(false);
+  const [unread, setUnread] = useState<UnreadMarker[]>([]);
+  const [messageStateRevision, setMessageStateRevision] = useState(0);
+  const [now, setNow] = useState(0);
+  const refreshMessageState = useCallback(() => setMessageStateRevision(value => value + 1), []);
   const [dmPicker, setDmPicker] = useState(false);
   const [channelPanel, setChannelPanel] = useState<"create" | "browse">();
   const [people, setPeople] = useState<Record<string, ReadonlyMap<string, Person>>>({});
@@ -99,6 +115,16 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
   const closeButton = useRef<HTMLButtonElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const [pendingSends, setPendingSends] = useState(() => new Map<string, SendMessageRequest>());
+  const [drafts, setDrafts] = useState(() => new Map<string, LiveDraft>());
+  const updateDraft = useCallback((id: string, change: (value: LiveDraft) => LiveDraft) => {
+    setDrafts(current => {
+      const next = new Map(current);
+      const value = change(current.get(id) ?? { body: "" });
+      if (value.body || value.parent) next.set(id, value);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
   const [connection, setConnection] = useState<SocketStatus>("disconnected");
   const [socket] = useState(() => createWorkspaceSocket({ enabled: realtimeEnabled, onStatus: setConnection }));
 
@@ -111,12 +137,47 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
     if (error instanceof ApiError && error.status === 401) {
       socket.stop();
       setPendingSends(new Map());
+      setDrafts(new Map());
       setPeople({});
       setItems({ status: "loading" });
       setExpired(true);
     }
   }, [socket]);
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const params = new URLSearchParams(window.location.search);
+      const conversation = params.get("conversation");
+      const id = params.get("message");
+      if (isSocketId(conversation) && isSocketId(id)) {
+        setSelected(conversation.toLowerCase());
+        setTarget({ conversation: conversation.toLowerCase(), id: id.toLowerCase() });
+      }
+    }, 0);
+    return () => clearTimeout(timer);
+  }, []);
+  useEffect(() => {
+    const update = () => setNow(Date.now());
+    const timer = window.setInterval(update, 15_000);
+    const initial = window.setTimeout(update, 0);
+    return () => { window.clearTimeout(initial); window.clearInterval(timer); };
+  }, []);
+  useEffect(() => socket.watchMessageState(refreshMessageState), [refreshMessageState, socket]);
+  useEffect(() => {
+    if (expired) return;
+    const controller = new AbortController();
+    const fail = (error: unknown) => { if (!controller.signal.aborted) checkSession(error); };
+    adapter.actions.personal(controller.signal).then(items => {
+      if (!controller.signal.aborted) { setPersonal(items); setPersonalFailed(false); }
+    }, error => {
+      if (!controller.signal.aborted) { setPersonal(undefined); setPersonalFailed(true); }
+      fail(error);
+    });
+    adapter.actions.unread(controller.signal).then(markers => {
+      if (!controller.signal.aborted) setUnread(markers);
+    }, fail);
+    return () => controller.abort();
+  }, [adapter, attempt, checkSession, connection, expired, messageStateRevision]);
   useEffect(() => {
     if (expired) return;
     const controller = new AbortController();
@@ -176,7 +237,8 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
   }
 
 
-  const conversations = items.status === "ready" ? items.value.map((item) => displayConversation(item, people[item.id]?.size ? people[item.id] : dmNames)) : [];
+  const conversations = useMemo(() => items.status === "ready"
+    ? items.value.map(item => displayConversation(item, people[item.id]?.size ? people[item.id] : dmNames)) : [], [dmNames, items, people]);
   const conversation = conversations.find(({ id }) => id === selected) ?? conversations[0];
   const channelId = conversation && !conversation.person ? conversation.id : "";
   const meetings = useChannelMeeting(adapter, channelId, realtimeEnabled && !expired, checkSession);
@@ -221,13 +283,13 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
     if(!selectedConversationId||expired)return;
     const controller=new AbortController();
     administration.conversation(selectedConversationId,controller.signal).then(value=>{
-      if(!controller.signal.aborted)setConversationPermissions({id:selectedConversationId,value});
+      if(!controller.signal.aborted)setConversationPermissions({id:selectedConversationId,value,revision:attempt});
     },error=>{
       if(!controller.signal.aborted){setConversationPermissions(undefined);checkSession(error);}
     });
     return ()=>controller.abort();
   },[administration,attempt,checkSession,expired,selectedConversationId]);
-  const permission=conversationPermissions && conversationPermissions.id===selectedConversationId ? conversationPermissions.value : [];
+  const permission=conversationPermissions && conversationPermissions.id===selectedConversationId && conversationPermissions.revision===attempt ? conversationPermissions.value : [];
   const capabilities = adminAccess?.capabilities ?? noCapabilities;
   const departments = adminAccess?.departments ?? noDepartments;
   const policy = adminAccess?.policy?.id === channelId ? adminAccess.policy : undefined;
@@ -270,9 +332,11 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
     if (leaveAdmin()) requestAnimationFrame(() => title.current?.focus({ preventScroll: true }));
   }
 
-  function choose(id: string) {
+  function choose(id: string, message?: string) {
     if (!leaveAdmin()) return;
     setSelected(id);
+    setTarget(message ? { conversation: id, id: message } : undefined);
+    if (window.location.search) window.history.replaceState(window.history.state, "", window.location.pathname);
     setMobileOpen(false);
     requestAnimationFrame(() => title.current?.focus({ preventScroll: true }));
   }
@@ -287,6 +351,8 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
   return (
     <div className={'workspace live-workspace' + (mobileOpen ? " mobile-navigation-open" : "") + (desktopCollapsed ? " sidebar-collapsed" : "")}>
       <LiveWorkspaceBar conversations={conversations} choose={choose} callId={calls.call?.id}
+        openPersonal={() => { refreshMessageState(); setPersonalOpen(true); }}
+        due={personal?.filter(item => item.kind === "reminder" && item.available && item.due_at && now >= Date.parse(item.due_at)).length}
         connection={{ label: realtimeEnabled ? "Realtime " + connectionLabels[connection].toLowerCase() : "Realtime unavailable",
           active: realtimeEnabled && connection === "connected" }}
         signOut={signOut && (() => { if (leaveAdmin()) signOut(); })} signOutError={signOutError}
@@ -296,7 +362,7 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
         toggle: narrow ? toggleMobile : () => setDesktopCollapsed(value => !value),
       }} administration={canAdmin ? { active: showingAdmin, checking: checkingAdmin,
         open: () => { setMobileOpen(false); setAdminOpen(true); } } : undefined} />
-      <WorkspaceSidebar conversations={conversations} activeId={conversation?.id ?? ""} choose={choose}
+      <WorkspaceSidebar conversations={conversations} unread={new Set(unread.map(marker => marker.conversation_id))} activeId={conversation?.id ?? ""} choose={choose}
         newDirectMessage={capabilities.includes("dm.create") ? () => setDmPicker(true) : undefined}
         channelActions={{create: createScopes.workspace || createScopes.departments.length ? () => setChannelPanel("create") : undefined,
           browse: capabilities.includes("channel.discover") ? () => setChannelPanel("browse") : undefined, inProgress: meetings.activeChannels}} live ready={items.status === "ready"}
@@ -304,7 +370,11 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
       <div className="live-conversation-slot" hidden={showingAdmin}>
       {conversation ? <LiveConversation key={workspaceChildKey("conversation", conversation.id)} conversation={conversation} adapter={adapter}
         title={title} people={people[conversation.id] ?? emptyPeople}
+        destinations={conversations} personal={personal ?? emptyPersonal} refreshMessageState={refreshMessageState}
+        target={target?.conversation === conversation.id ? target.id : undefined}
+        unread={unread.find(marker => marker.conversation_id === conversation.id)}
         rememberMembers={rememberMembers} checkSession={checkSession} pendingSend={pendingSends.get(conversation.id)}
+        savedDraft={drafts.get(conversation.id)} updateDraft={updateDraft}
         permissions={permission} updateChannel={permission.includes("channel.update") ? async(name,description) => { await administration.updateChannel(conversation.id,name,description); refreshConversations(); } : undefined} archive={permission.includes("channel.archive") ? async () => { await administration.archive(conversation.id); refreshConversations(); } : undefined} rememberSend={rememberSend} calls={calls} meetingBusy={Boolean(meetings.joined) || meetings.busy}
         meetingControls={!conversation.person && <MeetingActions conversation={conversation} meetings={meetings} blocked={dmBusy} canStart={permission.includes("meeting.start")} canJoin={permission.includes("meeting.join")} />}
         memberRevision={attempt} onLeave={() => { setSelected(""); refreshConversations(); }} socket={realtimeEnabled ? socket : undefined} /> :
@@ -317,6 +387,10 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
           {items.status === "ready" && <p className="workspace-state">You don’t belong to any conversations in this workspace yet.</p>}
         </main>}
       </div>
+      {target && items.status === "ready" && !conversations.some(item => item.id === target.conversation) &&
+        <Modal title="Message unavailable" close={() => setTarget(undefined)}><p>You cannot open this message in the current workspace.</p></Modal>}
+      {personalOpen && <PersonalMessages api={adapter.actions} items={personal} failed={personalFailed} refresh={refreshMessageState}
+        close={() => setPersonalOpen(false)} openMessage={(id, message) => { setPersonalOpen(false); choose(id, message); }} onError={checkSession} />}
       {channelPanel && <ChannelDirectory mode={channelPanel} adapter={adapter} createScopes={createScopes} close={() => setChannelPanel(undefined)}
         select={id => { setChannelPanel(undefined); choose(id); refreshConversations(); }} failure={checkSession} />}
       {dmPicker && <DirectMessagePicker adapter={adapter} close={() => setDmPicker(false)} failure={checkSession}
@@ -339,7 +413,7 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
   );
 }
 
-function LiveConversation({ conversation, adapter, title, people, rememberMembers, checkSession, pendingSend, rememberSend, socket, calls, meetingBusy, meetingControls, memberRevision, onLeave, permissions, archive, updateChannel }: {
+function LiveConversation({ conversation, adapter, title, people, rememberMembers, checkSession, pendingSend, rememberSend, savedDraft, updateDraft, socket, calls, meetingBusy, meetingControls, memberRevision, onLeave, permissions, archive, updateChannel, destinations, personal, refreshMessageState, target, unread }: {
   conversation: Conversation;
   adapter: Adapter;
   title: React.Ref<HTMLHeadingElement>;
@@ -347,12 +421,19 @@ function LiveConversation({ conversation, adapter, title, people, rememberMember
   rememberMembers: (id: string, members: Person[]) => void;
   checkSession: (error: unknown) => void;
   pendingSend?: SendMessageRequest;
+  savedDraft?: LiveDraft;
+  updateDraft: (id: string, change: (value: LiveDraft) => LiveDraft) => void;
   rememberSend: (id: string, input?: SendMessageRequest) => void;
   socket?: WorkspaceSocket;
   calls: ReturnType<typeof useCalls>;
   meetingBusy: boolean;
   permissions: string[];
   archive?: () => Promise<void>;
+  destinations: Conversation[];
+  personal: PersonalItem[];
+  refreshMessageState: () => void;
+  unread?: UnreadMarker;
+  target?: string;
   updateChannel?: (name:string,description:string)=>Promise<void>;
   meetingControls?: React.ReactNode;
   memberRevision: number;
@@ -365,14 +446,34 @@ function LiveConversation({ conversation, adapter, title, people, rememberMember
   const [members, setMembers] = useState<Resource<Person[]>>({ status: "loading" });
   const [showMembers, setShowMembers] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [draft, setDraft] = useState(() => pendingSend?.body ?? "");
+  const draft = savedDraft?.body ?? "";
+  const replyId = savedDraft?.parent;
+  const mentionMembers = permissions.includes("channel.member.list") && members.status === "ready" ? members.value : noMentionMembers;
+  const [editId, setEditId] = useState<string>();
+  const [jumped, setJumped] = useState<{ id: string; source?: string }>();
+  const [linked, setLinked] = useState<{ id: string; message?: ApiMessage; failed?: boolean }>();
+  const [actionProblem, setActionProblem] = useState("");
+  const [changes, setChanges] = useState(() => new Map<string, ApiMessage>());
+  const targetSelection = useMemo(() => jumped && jumped.source === target ? jumped : target ? { id: target } : undefined, [jumped, target]);
+  const apply = useCallback((message: ApiMessage) => {
+    if (message.conversation_id !== id) return;
+    setChanges(current => {
+      const previous = current.get(message.id);
+      if ((previous?.action_version ?? 0) > (message.action_version ?? 0)) return current;
+      return new Map(current).set(message.id, message);
+    });
+  }, [id]);
+  const replyTo = useCallback((message: string) => {
+    updateDraft(id, current => ({ ...current, parent: message }));
+    composer.current?.focus();
+  }, [id, updateDraft]);
   const [sending, setSending] = useState(false);
   const [sentId, setSentId] = useState<string>();
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderError, setOlderError] = useState<{ error: unknown }>();
   const [sendError, setSendError] = useState<{ error: unknown }>();
   const controller = useRef<AbortController>(null);
-  const composer = useRef<HTMLTextAreaElement>(null);
+  const composer = useRef<HTMLElement>(null);
   const sendingNow = useRef(false);
   const pagingNow = useRef(false);
   const restBoundary = useRef<string>(undefined);
@@ -422,11 +523,25 @@ function LiveConversation({ conversation, adapter, title, people, rememberMember
   useEffect(() => {
     if (!socket || !ready) return;
     let recovery: AbortController | undefined;
+    const updates = new AbortController();
+    const pending = new Map<string, number>();
+    const refreshMessage = (message: string, version: number) => {
+      if ((pending.get(message) ?? 0) >= version) return;
+      pending.set(message, version);
+      adapter.actions.get(id, message, updates.signal).then(entry => {
+        if (!updates.signal.aborted) apply(entry);
+      }, error => { if (!updates.signal.aborted) checkSession(error); }).finally(() => {
+        if (pending.get(message) === version) pending.delete(message);
+      });
+    };
     const unsubscribe = socket.subscribe({
       id,
       message(entry) {
-        if (entry.conversation_id === id) setArrivals((current) => mergeMessages(current, [entry]));
+        if (entry.conversation_id !== id) return;
+        setArrivals(current => mergeMessages(current, [entry]));
+        refreshMessage(entry.id, entry.action_version ?? 1);
       },
+      changed: refreshMessage,
       rejected() {
         setRecoveryNotice("Live updates are unavailable for this conversation.");
       },
@@ -452,18 +567,37 @@ function LiveConversation({ conversation, adapter, title, people, rememberMember
     });
     return () => {
       recovery?.abort();
+      updates.abort();
       unsubscribe();
     };
-  }, [adapter, checkSession, id, ready, socket]);
+  }, [adapter, apply, checkSession, id, ready, socket]);
 
-  const messages = useMemo(() => mergeMessages(page?.messages ?? [], arrivals).map((entry) =>
-    displayMessage(entry, people)).reverse(), [page, arrivals, people]);
+  const entries = useMemo(() => mergeMessages(page?.messages ?? [], arrivals).map(entry => {
+    const change = changes.get(entry.id);
+    return change && (change.action_version ?? 0) >= (entry.action_version ?? 0) ? change : entry;
+  }), [arrivals, changes, page]);
+  const byId = useMemo(() => new Map(entries.map(entry => [entry.id, entry])), [entries]);
+  const messages = useMemo(() => entries.map(entry => displayMessage(entry, people)).reverse(), [entries, people]);
+  const targetLoaded = Boolean(targetSelection && byId.has(targetSelection.id));
+  useEffect(() => {
+    if (!ready || !targetSelection || targetLoaded) return;
+    const request = new AbortController();
+    const targetId = targetSelection.id;
+    adapter.actions.get(id, targetId, request.signal).then(message => {
+      if (!request.signal.aborted) setLinked({ id: targetId, message });
+    }, error => {
+      if (!request.signal.aborted) { checkSession(error); setLinked({ id: targetId, failed: true }); }
+    });
+    return () => request.abort();
+  }, [adapter, checkSession, id, memberRevision, ready, targetLoaded, targetSelection]);
 
   function reload() {
     setHistory({ status: "loading" });
     setMembers({ status: "loading" });
     setOlderError(undefined);
     setRecoveryNotice("");
+    setChanges(new Map());
+    setArrivals([]);
     setAttempt((value) => value + 1);
   }
 
@@ -492,22 +626,23 @@ function LiveConversation({ conversation, adapter, title, people, rememberMember
 
   async function send() {
     const signal = controller.current?.signal;
-    if (!signal || !page || !permissions.includes("send") || !draft.trim() || sendingNow.current) return;
+    if (!signal || !page || !permissions.includes("send") || !messageCanSend(draft) || sendingNow.current) return;
     sendingNow.current = true;
     setSending(true);
     setSendError(undefined);
     try {
-      const input = prepareMessage(draft, pendingSend);
+      const input = prepareMessage(draft, pendingSend, undefined, replyId);
       rememberSend(id, input);
       const message = await adapter.send(id, input, signal);
       if (signal.aborted) return;
       rememberSend(id);
-      setDraft((current) => current === input.body ? "" : current);
+      updateDraft(id, current => current.body === input.body && current.parent === input.parent_message_id ? { body: "" } : current);
       if (message.conversation_id === id) {
+        apply(message);
         setSentId(message.id);
         setArrivals((current) => mergeMessages(current, [message]));
       }
-      composer.current?.focus();
+      requestAnimationFrame(() => composer.current?.focus());
     } catch (error) {
       if (signal.aborted) return;
       checkSession(error);
@@ -528,7 +663,47 @@ function LiveConversation({ conversation, adapter, title, people, rememberMember
       {history.status === "loading" && <WorkspaceStatus loading="Loading message history…" />}
       {history.status === "error" && <WorkspaceStatus error={history.error} retry={reload} />}
       {page && <>
-        <MessageList conversation={conversation} messages={messages} live showBeginning={!page.next_cursor} sentId={sentId} historyControl={<>
+        <MessageList conversation={conversation} messages={messages} live showBeginning={!page.next_cursor} sentId={sentId}
+          target={targetSelection} jump={messageId => setJumped({ id: messageId, source: target })} unreadId={unread?.message_id}
+          actions={message => {
+            const entry = byId.get(message.id);
+            return entry ? <MessageActions entry={entry} api={adapter.actions} conversation={conversation}
+              destinations={destinations} personal={personal} canSend={permissions.includes("send")}
+              editAllowed={permissions.includes("message.edit_own")} deleteAllowed={permissions.includes("message.delete_own")} apply={apply}
+              refresh={refreshMessageState} reply={replyTo} edit={setEditId} onError={checkSession} /> : null;
+          }}
+          edit={message => {
+            const entry = byId.get(message.id);
+            return entry?.can_edit && permissions.includes("message.edit_own") && editId === message.id ? <MessageEditForm entry={entry} members={mentionMembers} key={entry.id} cancel={() => setEditId(undefined)}
+              save={async (body, version) => {
+                try {
+                  apply(await adapter.actions.change(id, entry.id, version, body));
+                  setEditId(undefined);
+                } catch (error) {
+                  checkSession(error);
+                  if (error instanceof ApiError && error.status === 409) {
+                    await adapter.actions.get(id, entry.id).then(apply, checkSession);
+                  }
+                  throw error;
+                }
+              }} /> : null;
+          }} historyControl={<>
+          {targetSelection && !targetLoaded && <div className="workspace-state message-linked">
+            {linked?.id !== targetSelection.id ? <p role="status">Loading linked message…</p> : linked.failed || !linked.message
+              ? <p role="status">This message is unavailable.</p>
+              : <><strong>Linked message outside the loaded history</strong>
+                {(() => {
+                  const message = changes.get(linked.id) ?? linked.message;
+                  return message.deleted_at ? <p>Message deleted</p> : <MessageContent text={message.body} />;
+                })()}</>}
+          </div>}
+          {unread && <button className="history-button" type="button" onClick={() => {
+            setActionProblem("");
+            void adapter.actions.markUnread(id, unread.message_id, unread.version).then(refreshMessageState, error => {
+              checkSession(error); setActionProblem(messageActionError(error));
+            });
+          }}>Mark conversation read</button>}
+          {actionProblem && <p role="alert">{actionProblem}</p>}
           {recoveryNotice && <div className="workspace-state" role="status">
             <p>{recoveryNotice}</p>
             {!recoveryNotice.startsWith("Checking") && <button className="primary-button" type="button" onClick={reload}>Reload history</button>}
@@ -538,9 +713,14 @@ function LiveConversation({ conversation, adapter, title, people, rememberMember
           }
         </>} />
         <div>
-          {sendError && <WorkspaceStatus error={sendError.error} retry={mayRetrySend(sendError.error) && !sending && draft.trim()
+          {sendError && <WorkspaceStatus error={sendError.error} retry={mayRetrySend(sendError.error) && !sending && messageCanSend(draft)
             ? () => { void send(); } : undefined} />}
-          {permissions.includes("send") ? <MessageComposer conversation={conversation} draft={draft} change={setDraft} send={() => { void send(); }} busy={sending} inputRef={composer} compact /> : <p className="workspace-state">Read-only conversation</p>}
+          {replyId && permissions.includes("send") && <div className="reply-composer-context">
+            <span><strong>Replying to {messages.find(message => message.id === replyId)?.author.name ?? "a message"}</strong><small>
+              {byId.get(replyId)?.deleted_at ? "Message deleted" : messagePlainText(byId.get(replyId)?.body ?? "").slice(0, 120)}
+            </small></span><IconButton icon="close" label="Cancel reply" disabled={sending} onClick={() => updateDraft(id, current => ({ body: current.body }))} />
+          </div>}
+          {permissions.includes("send") ? <RichComposer conversation={conversation} body={draft} change={body => updateDraft(id, current => ({ ...current, body }))} send={() => { void send(); }} busy={sending} members={mentionMembers} inputRef={composer} /> : <p className="workspace-state">Read-only conversation</p>}
         </div>
       </>}
       {showMembers && permissions.includes("channel.member.list") && <Modal title="Conversation members" close={() => setShowMembers(false)}>

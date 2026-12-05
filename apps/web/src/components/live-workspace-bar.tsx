@@ -4,7 +4,7 @@ import { Modal } from "./dialogs";
 import { Icon } from "./icon";
 import { Avatar, IconButton } from "./ui";
 
-export function LiveWorkspaceBar({ conversations, choose, connection, signOut, signOutError, navigation, navigationButtonRef, callId }: {
+export function LiveWorkspaceBar({ conversations, choose, connection, signOut, signOutError, navigation, navigationButtonRef, callId, openPersonal, due }: {
   conversations: Conversation[];
   choose: (id: string) => void;
   connection: { label: string; active: boolean };
@@ -13,6 +13,8 @@ export function LiveWorkspaceBar({ conversations, choose, connection, signOut, s
   navigation: { expanded: boolean; toggle: () => void };
   navigationButtonRef: Ref<HTMLButtonElement>;
   callId?: string;
+  openPersonal?: () => void;
+  due?: number;
 }) {
   return (
     <header className="topbar live-topbar">
@@ -23,6 +25,8 @@ export function LiveWorkspaceBar({ conversations, choose, connection, signOut, s
       <ConversationFinder key={callId} conversations={conversations} choose={choose} />
       <div className="live-account">
         <p className="workspace-connection" role="status" data-connected={connection.active}>{connection.label}</p>
+        {openPersonal && <IconButton icon="book" label={due ? "My messages, " + due + " due reminders" : "My messages"}
+          aria-haspopup="dialog" className={due ? "personal-due" : ""} onClick={openPersonal} />}
         {signOut && <button type="button" className="workspace-signout" onClick={signOut}>Sign out</button>}
         {signOutError && <p className="live-account-error" role="alert">{signOutError}</p>}
       </div>

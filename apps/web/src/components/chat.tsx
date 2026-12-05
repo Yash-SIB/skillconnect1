@@ -1,3 +1,4 @@
+import { messagePlainText } from "@/lib/rich-message";
 import { Fragment, useEffect, useLayoutEffect, useRef } from "react";
  import { conversationLabel, type Conversation, type Message, type Panel } from "@/lib/workspace/models";
 import { Icon, type IconName } from "./icon";
@@ -70,9 +71,13 @@ function ChannelWelcome({ conversation, empty, open }: { conversation: Conversat
   );
 }
 
-export function MessageList({ conversation, messages, open, target, historyControl, live, showBeginning, sentId }: {
+export function MessageList({ conversation, messages, open, target, historyControl, live, showBeginning, sentId, actions, edit, jump, unreadId }: {
   conversation: Conversation; messages: Message[]; open?: (panel: Panel) => void; target?: { id: string }; historyControl?: React.ReactNode;
   live?: boolean; showBeginning?: boolean; sentId?: string;
+  actions?: (message: Message) => React.ReactNode;
+  edit?: (message: Message) => React.ReactNode;
+  jump?: (id: string) => void;
+  unreadId?: string;
 }) {
   const scroll = useRef<HTMLDivElement>(null);
   const latest = messages.at(-1);
@@ -82,6 +87,7 @@ export function MessageList({ conversation, messages, open, target, historyContr
   const follow = useRef(true);
   const previous = useRef<{ firstId?: string; firstTop: number; sentId?: string }>(null);
   const empty = messages.length === 0;
+  const byId = new Map(messages.map(message => [message.id, message]));
   const showWelcome = !conversation.person && (live ? showBeginning : open && (conversation.id === "general" || empty));
 
   useEffect(() => {
@@ -96,6 +102,17 @@ export function MessageList({ conversation, messages, open, target, historyContr
       container.scrollTop = container.scrollHeight;
     }
   }, [conversation.id, latestId, lastFromProfile, live, target]);
+
+  const targetPresent = target !== undefined && byId.has(target.id);
+  useEffect(() => {
+    const container = scroll.current;
+    if (!live || !container || !target || !targetPresent) return;
+    const row = document.getElementById("message-" + target.id);
+    if (!row || !container.contains(row)) return;
+    follow.current = false;
+    container.scrollTop += row.getBoundingClientRect().top - container.getBoundingClientRect().top
+      - (container.clientHeight - row.offsetHeight) / 2;
+  }, [live, target, targetPresent]);
 
   useLayoutEffect(() => {
     const container = scroll.current;
@@ -140,17 +157,29 @@ export function MessageList({ conversation, messages, open, target, historyContr
               <Fragment key={message.id}>
               {message.createdAt && dateLabel(message.createdAt) !== dateLabel(messages[index - 1]?.createdAt) &&
                 <div className="date-line"><span>{dateLabel(message.createdAt)}</span></div>}
+              {unreadId === message.id && <div className="date-line unread-line"><span>Unread from here</span></div>}
               <article id={"message-" + message.id} className={target?.id === message.id ? "message message-target" : "message"}>
                 <Avatar person={message.author} />
                 <div className="message-body">
                   <div className="message-heading"><strong>{message.author.name}</strong>{message.createdAt
-                    ? <time dateTime={message.createdAt}>{message.time}</time> : <span>{message.time}</span>}</div>
-                  {message.text && <MessageContent text={message.text} />}
+                    ? <time dateTime={message.createdAt}>{message.time}</time> : <span>{message.time}</span>}
+                    {message.edited && !message.deleted && <small>Edited</small>}</div>
+                  {message.deleted ? <p className="message-deleted">Message deleted</p> : <>
+                    {message.parentId && jump && <button className="message-reference" type="button" onClick={() => jump(message.parentId!)}>
+                      {(() => {
+                        const parent = byId.get(message.parentId);
+                        return !parent ? "View original message" : parent.deleted ? "Reply to a deleted message" : parent.author.name + " · " + messagePlainText(parent.text).slice(0, 100);
+                      })()}
+                    </button>}
+                    {message.forwardedAuthor && <p className="message-forwarded">Forwarded from {message.forwardedAuthor}</p>}
+                    {edit?.(message) ?? (message.text && <MessageContent text={message.text} />)}
+                  </>}
                   {!!message.attachments?.length && (
                     <ul className="sent-attachments" aria-label="Attachment previews">
                       {message.attachments.map((name) => <li key={name}><Icon name="files" /><span>{name}<small>File name preview</small></span></li>)}
                     </ul>
                   )}
+                  {actions?.(message)}
                 </div>
               </article>
               </Fragment>

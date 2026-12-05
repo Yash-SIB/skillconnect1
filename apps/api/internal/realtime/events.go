@@ -19,14 +19,13 @@ type CreatedEvent struct {
 	Message        service.Message `json:"message"`
 }
 
-// UpdatedEvent has the same payload as a created event with a different type.
-type UpdatedEvent = CreatedEvent
-
-type DeletedEvent struct {
+// MessageChangeEvent carries no message body or viewer-specific state.
+type MessageChangeEvent struct {
 	Version        int    `json:"version"`
 	Type           string `json:"type"`
 	ConversationID string `json:"conversation_id"`
 	MessageID      string `json:"message_id"`
+	ActionVersion  int    `json:"action_version"`
 }
 
 type TypingEvent struct {

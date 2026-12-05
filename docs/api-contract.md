@@ -1,8 +1,8 @@
 # Messaging API
 
-The messaging routes require an `Authorization: Bearer <service assertion>` issued by the future trusted Next.js service. The verifier supplies the internal employee UUID. Without a configured verifier, the server returns 401 for all five routes. Request headers and JSON fields cannot set the sender or caller identity.
+Messaging routes require a trusted verifier. The loopback MVP uses its authenticated, same-origin session cookie. A deployment with a trusted gateway can supply a service assertion. The verifier supplies the employee UUID. Caller identity cannot be set through message fields.
 
-All IDs are UUIDs. POST requests require `Content-Type: application/json`, a single object containing supported fields, and a body of at most 64 KiB. Responses use JSON and `Cache-Control: no-store`.
+All IDs are UUIDs. Requests with a JSON body require `Content-Type: application/json`, a single object containing supported fields, and a body of at most 64 KiB. Responses use JSON and `Cache-Control: no-store`.
 
 | Method and path | Request | Success |
 | --- | --- | --- |
@@ -32,7 +32,38 @@ Responses also include the server-generated `id` and `created_at`. Channel names
 
 Message text must contain nonblank content, at most 4,000 Unicode code points, with no NUL bytes. Surrounding whitespace in valid text is stored as sent. Retry a send with the same `client_id` and exact body. Each key is scoped to the conversation and sender. Reusing the key for a different body or a deleted message returns 409.
 
-Messages are returned newest first by `(created_at, id)`. The default limit is 50 and the maximum is 100. Pass the opaque, conversation-specific `next_cursor` unchanged as the `cursor` parameter to retrieve older messages. The final page omits `next_cursor`. Empty collections are arrays. Deleted messages are excluded. Conversation and member lists are unpaged.
+Rich messages use the same `body` string in create, edit, history, and `message.created` / `message.updated` events. The string starts with `~skillconnect.rich.v1~` and a newline, then contains a JSON document with `type: "doc"` and a `content` array. Supported blocks are paragraphs, ordered and unordered lists, quotes, dividers, and code snippets. Supported inline content includes text, line breaks, and scoped employee mentions. The renderer accepts only supported structure and HTTP(S) links. The 4,000-code-point limit includes the prefix and JSON. Legacy text remains readable and editable.
+
+An employee mention stores the target UUID and display name. On creation and edit the sender must be authorized to list conversation members, and the target must be an active employee who can view that conversation. Forwarding strips the source member identity and keeps the visible `@name` as text. A mention currently has no separate notification delivery. See [local composer verification](rich-composer.md).
+
+Messages are returned newest first by `(created_at, id)`. The default limit is 50 and the maximum is 100. Pass the opaque, conversation-specific `next_cursor` unchanged as the `cursor` parameter to retrieve older messages. The final page omits `next_cursor`. Empty collections are arrays. Deleted messages remain in timeline order as identity-preserving placeholders with an empty body. Conversation and member lists are unpaged.
+
+### Message actions
+
+Use `/api/v1/conversations/{id}/messages/{message}` as the base path in the following table. All mutations use the existing authenticated gateway and conversation membership checks.
+
+| Method and suffix | Request | Result |
+| --- | --- | --- |
+| `GET` | No body | Current message scoped to the authenticated viewer |
+| `PATCH` | `{"body":"Revised text","action_version":1}` | `200` with the edited message, or `409` for a stale revision |
+| `DELETE` | `{"action_version":1}` | `200` with the deleted placeholder |
+| `PUT /reactions/{emoji}`, `DELETE /reactions/{emoji}` | URL-encoded Unicode emoji sequence | `200` with current counts and caller participation. Repeating a request has the same effect |
+| `POST /forward` | `{"destination_id":"<uuid>","client_id":"<uuid>"}` | `201` with the destination message, or `200` on an identical retry |
+| `PUT /personal/{kind}`, `DELETE /personal/{kind}` | JSON object for PUT, no body for DELETE | `204`. Kinds are `saved`, `muted`, `reminder`, and `todo` |
+| `PUT /unread` | No body | `204`, deliberately mark unread starting at this message |
+| `DELETE /unread?version=<uuid>` | Latest unread marker version | `204`. A stale mark-read cannot clear a newer marker |
+
+Reactions accept Unicode Emoji 17.0 sequences. The server stores a fully-qualified form, so presentation-selector variants of the same emoji share a single reaction. Migration 0007 replaces the six-emoji constraint with a bounded storage check and keeps existing reaction rows and keys.
+
+Include optional `parent_message_id` in the ordinary message POST to create a reply. The parent must exist in the same conversation. Retry with the same body and parent. Replies to deleted parents retain the parent ID and resolve its placeholder.
+
+REST message fields include `action_version` and optional `edited_at`, `deleted_at`, `parent_message_id`, `forwarded_author`, `reactions` with `emoji`, `count`, `mine`, plus `can_edit` and `can_delete` when allowed. Own edit/delete require current read and send access and explicit RBAC grants. Migration 0006 enables the existing own-action permissions for built-in message-sending roles. Custom role grants require explicit assignment. Moderator deletion has no grant.
+
+Forwarding copies a text snapshot and server-derived sender attribution. It requires source read access and destination send and read access in the same workspace. Sources must be public, non-department channels with no role eligibility requirement, override, protection, announcement-only restriction, or archive state. Attachments and previously forwarded messages are excluded. Forwarded snapshots retain their original attribution and cannot be edited.
+
+`GET /api/v1/message-personal?workspace_id=<uuid>` returns only the authenticated employee's items. A reminder uses `due_at` in RFC 3339. A to-do requires `title`, with optional `due_at` and `completed`. Each kind has one item per employee per source message. Deleted or inaccessible sources return `available:false` with blank message and conversation IDs and title. `DELETE /api/v1/message-personal/{item}?workspace_id=<uuid>` lets the owner remove such an item by its opaque ID. Saved items reference the source without storing its body. Reply preferences are stored for future notification delivery.
+
+`GET /api/v1/message-unread?workspace_id=<uuid>` returns the employee's readable markers with `conversation_id`, `message_id`, and `version`. The sidebar badge represents an intentional unread marker.
 
 ### Access and errors
 
@@ -79,20 +110,20 @@ Sockets support up to eight connections per employee and 64 subscriptions per co
 | Event | Version 1 payload | Status |
 | --- | --- | --- |
 | `message.created` | Envelope above with the persisted REST message | Published after commit to authorized subscribers |
-| `message.updated` | Same fields as `message.created` with the updated message | Contract only |
-| `message.deleted` | `version`, `type`, `conversation_id`, `message_id` | Contract only |
+| `message.updated`, `message.deleted`, `message.reactions_changed` | `version`, `type`, `conversation_id`, `message_id`, `action_version` | After commit. The authorized subscriber fetches viewer-specific state via REST |
+| `conversation.unread_updated`, `message.personal_changed` | `version`, `type` | Employee-private invalidations. The browser refreshes personal state |
 | `typing.started`, `typing.stopped` | `version`, `type`, `conversation_id`, `employee_id` | Contract only. The future server derives `employee_id` from authentication |
 
 ### Reconnect and recover
 
-Reconnect with backoff and fresh authentication, subscribe again, and wait for the subscription acknowledgment. Fetch the newest REST history page and follow its cursors until it overlaps the history already held locally. Keep consuming live events during this fetch and merge both sources using the server-generated message `id`. An identical REST retry returns the existing message without publishing another event. Concurrent sends may arrive in a different order from REST history. Use the REST order `(created_at, id)` when displaying the merged timeline.
+Reconnect with backoff and fresh authentication, subscribe again, and wait for the subscription acknowledgment. Fetch the newest REST history page and follow its cursors until it overlaps the history already held locally. Keep consuming live events during this fetch and merge both sources using the server-generated message `id`. An identical REST retry returns the existing message without publishing another event. Replies and forwards use `message.created`. Shared revision changes are merged by `action_version` so a stale page cannot replace a newer edit or deletion. Concurrent sends may arrive in a different order from REST history. Use the REST order `(created_at, id)` when displaying the merged timeline.
 
 The hub runs in one process. It provides no replay buffer, delivery acknowledgment, cross-instance fanout, or durable delivery guarantee. A crash between database commit and publication, a full queue, a disconnect, or an unavailable authorization check can leave events undelivered. PostgreSQL history remains the recovery source. Authorization is checked immediately before each write. A revocation cannot retract a frame already in flight. A future outbox should record events in the same transaction as the message. A separate worker can then publish to shared pub/sub and route events through each instance's authorized hub. The current implementation has no Redis dependency.
 
 ### Browser client behavior
 
 - The browser connects to the same-origin `/api/v1/ws` upgrade gateway using WSS outside loopback development. The browser handles WebSocket control-frame ping and pong. There is no JSON heartbeat. [WebSockets Standard](https://websockets.spec.whatwg.org/#ping-and-pong-frames)
-- The client selects one conversation at a time and waits for each command acknowledgment before sending the next. A selection change stops applying old-conversation events immediately. Only validated `message.created` frames for the acknowledged selection enter the timeline.
+- The client selects one conversation at a time and waits for each command acknowledgment before sending the next. A selection change stops applying old-conversation events immediately. Only validated `message.created` frames for the acknowledged selection enter the timeline. Validated revision events trigger a scoped detail fetch. Shared events omit viewer-specific reaction participation and personal items.
 - Transient closes and 10-second connection or command timeouts trigger up to five exponential backoff retries with jitter. A connection that lasted at least 30 seconds resets the retry budget. Policy close `1008` stops automatic retry. Go currently uses that code for expired or revoked assertions, lost membership, and rate limits. The browser also cannot distinguish an HTTP handshake rejection from a network failure. The future gateway needs an authenticated way to refresh expiring assertions and distinguish expiry from revoked access before the client can renew policy-closed connections automatically. [Browser WebSocket error reporting](https://websockets.spec.whatwg.org/#feedback-from-the-protocol)
 - After an acknowledgment, the client fetches up to ten REST pages of 100 rows from the newest page toward the oldest previously loaded REST row. It merges recovery and incoming frames by message ID while preserving the cursor for older history. If it reaches the cap or sees a repeated cursor before overlap or exhaustion, it displays an incomplete-recovery notice.
 - The REST cursor walks older history. There is no snapshot token, durable event sequence, or server replay cursor. A commit whose history position is behind the recovery boundary, or a transaction that commits between those paginated reads, can leave a gap even when the client found overlap. Recovering from the latest page and deduplicating reduces gaps but cannot prove that no message was missed.

@@ -8,6 +8,7 @@ type Subscription = {
   id: string;
   subscribed: () => void;
   message: (message: ApiMessage) => void;
+  changed?: (id: string, version: number) => void;
   rejected: () => void;
 };
 type Clock = {
@@ -50,6 +51,7 @@ export function createWorkspaceSocket({
   let onPermissionsChanged: (() => void) | undefined;
   let onMeetingChanged: ((id: string) => void) | undefined;
   let onCallChanged: (() => void) | undefined;
+  let onMessageStateChanged: (() => void) | undefined;
   let status: SocketStatus = "disconnected";
   let retries = 0;
   let openedAt: number | undefined;
@@ -158,6 +160,9 @@ export function createWorkspaceSocket({
       if (typeof data === "string" && data.length < 128) {
         try {
           const value = JSON.parse(data);
+          if (value?.version === 1 && (value.type === "message.personal_changed" || value.type === "conversation.unread_updated")) {
+            onMessageStateChanged?.(); return;
+          }
           if (value?.version === 1 && value.type === "call.changed") { onCallChanged?.(); return; }
           if (value?.version === 1 && value.type === "permissions.updated") { onPermissionsChanged?.(); return; }
           if (value?.version === 1 && (value.type === "channel.changed" || value.type === "conversation.changed")) { onChannelChanged?.(); return; }
@@ -179,6 +184,10 @@ export function createWorkspaceSocket({
           }
         }
         active.message(event.message);
+        return;
+      }
+      if (event.type === "message.updated" || event.type === "message.deleted" || event.type === "message.reactions_changed") {
+        if (active && active === desired && active.id === event.conversation_id) active.changed?.(event.message_id, event.action_version);
         return;
       }
       if (!pending) return;
@@ -204,6 +213,10 @@ export function createWorkspaceSocket({
   }
 
   return {
+    watchMessageState(listener: () => void) {
+      onMessageStateChanged = listener;
+      return () => { if (onMessageStateChanged === listener) onMessageStateChanged = undefined; };
+    },
     watchPermissions(listener: () => void) {
       onPermissionsChanged=listener;
       return () => { if(onPermissionsChanged===listener)onPermissionsChanged=undefined; };

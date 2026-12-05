@@ -351,7 +351,7 @@ func (a Admin) Read(ctx context.Context, actor, workspace, section, id, cursor s
 			if err := RequireConversation(ctx, tx, actor, id, "view"); err != nil {
 				return err
 			}
-			query = `SELECT to_jsonb(ARRAY(SELECT p FROM unnest(ARRAY['read','send','channel.member.list','call.start','meeting.start','meeting.join','channel.archive','channel.update']) p
+			query = `SELECT to_jsonb(ARRAY(SELECT p FROM unnest(ARRAY['read','send','message.edit_own','message.delete_own','channel.member.list','call.start','meeting.start','meeting.join','channel.archive','channel.update']) p
                 WHERE rbac_conversation_can($1,c.id,p) AND (p<>'channel.archive' OR (NOT c.protected_channel AND c.archived_at IS NULL)))) FROM conversations c WHERE c.workspace_id=$2 AND c.id=$3::uuid`
 		case "audit":
 			query = `SELECT coalesce(jsonb_agg(to_jsonb(log) ORDER BY log.id::bigint DESC),'[]'::jsonb) FROM (

@@ -39,9 +39,18 @@ function member(value: unknown): value is ApiMember {
     value.roles.every(role => record(role) && typeof role.name === "string" && typeof role.color === "string" && /^#[0-9a-f]{6}$/i.test(role.color))));
 }
 
-function message(value: unknown): value is ApiMessage {
+export function isApiMessage(value: unknown): value is ApiMessage {
   return record(value) && typeof value.id === "string" && typeof value.conversation_id === "string" &&
-    typeof value.sender_id === "string" && typeof value.client_id === "string" && typeof value.body === "string" && timestamp(value.created_at);
+    typeof value.sender_id === "string" && typeof value.client_id === "string" && typeof value.body === "string" && timestamp(value.created_at) &&
+    (value.parent_message_id === undefined || (typeof value.parent_message_id === "string" && uuid.test(value.parent_message_id))) &&
+    (value.forwarded_author === undefined || typeof value.forwarded_author === "string") &&
+    (value.edited_at === undefined || timestamp(value.edited_at)) &&
+    (value.deleted_at === undefined || (timestamp(value.deleted_at) && value.body === "")) &&
+    (value.action_version === undefined || (typeof value.action_version === "number" && Number.isSafeInteger(value.action_version) && value.action_version > 0)) &&
+    (value.can_edit === undefined || typeof value.can_edit === "boolean") && (value.can_delete === undefined || typeof value.can_delete === "boolean") &&
+    (value.reactions === undefined || arrayOf(value.reactions, (item): item is NonNullable<ApiMessage["reactions"]>[number] =>
+      record(item) && typeof item.emoji === "string" && typeof item.count === "number" && Number.isSafeInteger(item.count) &&
+      item.count > 0 && typeof item.mine === "boolean"));
 }
 
 function arrayOf<T>(value: unknown, guard: (item: unknown) => item is T): value is T[] {
@@ -162,13 +171,14 @@ export function createMessagingClient(fetcher: typeof fetch = fetch) {
       if (limit !== undefined) search.set("limit", String(limit));
       if (cursor !== undefined) search.set("cursor", cursor);
       return request(`${detail(id)}/messages${search.size ? `?${search}` : ""}`, (value): value is ApiMessagePage =>
-        record(value) && arrayOf(value.messages, (item): item is ApiMessage => message(item) && item.conversation_id === id.toLowerCase()) &&
+        record(value) && arrayOf(value.messages, (item): item is ApiMessage => isApiMessage(item) && item.conversation_id === id.toLowerCase()) &&
         (value.next_cursor === undefined || typeof value.next_cursor === "string"), signal);
     },
     async sendMessage(id: string, input: SendMessageRequest, signal?: AbortSignal) {
-      const body = { client_id: input.client_id, body: input.body };
+      const body = { client_id: input.client_id, body: input.body, parent_message_id: input.parent_message_id };
       return request(`${detail(id)}/messages`, (item): item is ApiMessage =>
-        message(item) && item.conversation_id === id.toLowerCase() && item.client_id === input.client_id.toLowerCase() && item.body === input.body, signal, body);
+        isApiMessage(item) && item.conversation_id === id.toLowerCase() && item.client_id === input.client_id.toLowerCase() &&
+        item.parent_message_id === input.parent_message_id, signal, body);
     },
   };
 }

@@ -1,4 +1,6 @@
 import { Fragment } from "react";
+import { readRichMessage } from "@/lib/rich-message";
+import { RichMessageContent } from "./rich-message-content";
 import { parseInline, parseMessageBlocks } from "@/lib/message-format";
 
 const inlineElements = { bold: "strong", italic: "em", strike: "s", code: "code" } as const;
@@ -12,6 +14,8 @@ function InlineContent({ text }: { text: string }) {
 }
 
 export function MessageContent({ text }: { text: string }) {
+  const document = readRichMessage(text);
+  if (document) return <RichMessageContent document={document} />;
   return (
     <div className="message-content">
       {parseMessageBlocks(text).map((block, index) => block.kind === "list" ? (

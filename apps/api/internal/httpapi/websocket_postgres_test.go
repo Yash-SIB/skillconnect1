@@ -43,7 +43,7 @@ func TestRealtimePostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	router := httpapi.NewRouter(service.Health{}, service.Messaging{Store: store, Publisher: hub}, trustedTestVerifier{}, endpoint)
+	router := httpapi.NewRouter(service.Health{}, service.Messaging{Store: store, Actions: store, Publisher: hub, NotifyMessage: hub.NotifyMessage}, trustedTestVerifier{}, endpoint)
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
 	t.Cleanup(func() {
@@ -184,11 +184,19 @@ func TestRealtimePostgres(t *testing.T) {
 		t.Fatalf("REST history did not recover missed message: %+v", history)
 	}
 
+	res = request(router, http.MethodPatch, mainPath+"/"+missed, alex, `{"body":"updated message","action_version":1}`)
+	expectStatus(t, res, http.StatusOK)
+	for _, conn := range []*websocket.Conn{second, reconnected} {
+		expectSocketEvent(t, conn, realtime.MessageUpdated, mainChannel)
+	}
+
 	// Once membership is revoked, even messages already headed for the hub must
 	// be checked again before being written to the revoked employee's socket.
 	testdb.Exec(t, ctx, pool, `INSERT INTO conversation_members
 		(workspace_id,conversation_id,user_id,conversation_kind) VALUES ($1,$2,$3,'channel')`, mainWorkspace, mainChannel, blair)
 	testdb.Exec(t, ctx, pool, `UPDATE conversation_members SET left_at = now() WHERE conversation_id = $1 AND user_id = $2`, mainChannel, alex)
+	res = request(router, http.MethodPut, mainPath+"/"+missed+"/reactions/"+"👍", blair, "")
+	expectStatus(t, res, http.StatusOK)
 	res = request(router, http.MethodPost, mainPath, blair, payload(clientFour))
 	expectStatus(t, res, http.StatusCreated)
 	for _, conn := range []*websocket.Conn{second, reconnected} {

@@ -116,13 +116,16 @@ func TestMessagingPostgres(t *testing.T) {
 
 	var ids []string
 	nextPath := dmMessages + "?limit=1"
-	for range 3 {
+	for range 4 {
 		page := decode[service.MessagePage](t, call(http.MethodGet, nextPath, blair, "", 200))
 		if len(page.Messages) != 1 {
 			t.Fatalf("expected one message, got %+v", page)
 		}
 		ids = append(ids, page.Messages[0].ID)
-		if len(ids) == 3 {
+		if page.Messages[0].ID == deleted.ID && (page.Messages[0].Body != "" || page.Messages[0].DeletedAt == nil) {
+			t.Fatal("deletion placeholder exposed content or omitted its tombstone")
+		}
+		if len(ids) == 4 {
 			if page.NextCursor != "" {
 				t.Fatal("last page returned a cursor")
 			}
@@ -135,7 +138,7 @@ func TestMessagingPostgres(t *testing.T) {
 		}
 	}
 	if !slices.IsSortedFunc(ids, func(a, b string) int { return strings.Compare(b, a) }) ||
-		ids[0] == ids[1] || ids[1] == ids[2] || slices.Contains(ids, deleted.ID) {
+		len(slices.Compact(slices.Clone(ids))) != 4 || !slices.Contains(ids, deleted.ID) {
 		t.Fatalf("pagination repeated, misordered, or exposed deleted rows: %v", ids)
 	}
 	call(http.MethodGet, dmMessages+"?limit=101", blair, "", 400)

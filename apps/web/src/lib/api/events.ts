@@ -1,11 +1,12 @@
+import { isApiMessage } from "./client.ts";
 import type { ApiMessage } from "./models.ts";
 
 type ConversationEvent = { version: 1; conversation_id: string };
 export type SocketCommand = ConversationEvent & { type: "conversation.subscribe" | "conversation.unsubscribe" };
 export type SocketEvent =
   | (ConversationEvent & { type: "conversation.subscribed" | "conversation.unsubscribed" })
-  | (ConversationEvent & { type: "message.created" | "message.updated"; message: ApiMessage })
-  | (ConversationEvent & { type: "message.deleted"; message_id: string })
+  | (ConversationEvent & { type: "message.created"; message: ApiMessage })
+  | (ConversationEvent & { type: "message.updated" | "message.deleted" | "message.reactions_changed"; message_id: string; action_version: number })
   | (ConversationEvent & { type: "typing.started" | "typing.stopped"; employee_id: string })
   | { version: 1; type: "error"; conversation_id?: string; code: string };
 
@@ -26,10 +27,12 @@ function socketMessage(value: unknown, conversationId: string): ApiMessage | und
     !isSocketId(value.sender_id) || !isSocketId(value.client_id) || typeof value.body !== "string" ||
     value.body.includes("\0") || Array.from(value.body).length > 4000 ||
     typeof value.created_at !== "string" || !timestamp.test(value.created_at) || !Number.isFinite(Date.parse(value.created_at))) return;
-  return {
-    id: value.id, conversation_id: conversationId, sender_id: value.sender_id,
-    client_id: value.client_id, body: value.body, created_at: value.created_at,
-  };
+  if (!isApiMessage(value)) return;
+  const { id, conversation_id, sender_id, client_id, body, created_at, action_version, parent_message_id, forwarded_author } = value;
+  return { id, conversation_id, sender_id, client_id, body, created_at,
+    ...(action_version === undefined ? {} : { action_version }),
+    ...(parent_message_id ? { parent_message_id } : {}),
+    ...(forwarded_author ? { forwarded_author } : {}) };
 }
 
 export function parseSocketEvent(raw: unknown): SocketEvent | undefined {
@@ -53,14 +56,18 @@ export function parseSocketEvent(raw: unknown): SocketEvent | undefined {
     case "conversation.subscribed":
     case "conversation.unsubscribed":
       return { ...scope, type };
-    case "message.created":
-    case "message.updated": {
+    case "message.created": {
       const message = socketMessage(value.message, conversation_id);
       if (message) return { ...scope, type, message };
       return;
     }
+    case "message.updated":
     case "message.deleted":
-      if (isSocketId(value.message_id)) return { ...scope, type, message_id: value.message_id };
+    case "message.reactions_changed":
+      if (isSocketId(value.message_id) && typeof value.action_version === "number" &&
+        Number.isSafeInteger(value.action_version) && value.action_version > 0) {
+        return { ...scope, type, message_id: value.message_id, action_version: value.action_version };
+      }
       return;
     case "typing.started":
     case "typing.stopped":
