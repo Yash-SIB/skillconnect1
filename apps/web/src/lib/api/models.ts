@@ -5,7 +5,7 @@ export type ConversationRequest = { workspace_id: string } & (
 );
 export type ApiConversation = ConversationRequest & { id: string; created_at: string; can_forward_to?: boolean };
 export type MemberRoleBadge = { name: string; color: string };
-export type ApiMember = { id: string; display_name: string; roles?: MemberRoleBadge[] };
+export type ApiMember = { id: string; display_name: string; roles?: MemberRoleBadge[]; availability?: "active" | "away" };
 export type ApiMessage = {
   id: string;
   conversation_id: string;

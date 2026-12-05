@@ -5,17 +5,20 @@ import { Icon, type IconName } from "./icon";
 import { MessageContent } from "./message-content";
 import { Avatar, IconButton } from "./ui";
 
-export function ChatHeader({ conversation, favorite = false, toggleFavorite, open, search, showMembers, titleRef, callControls, memberCount }: {
+export function ChatHeader({ conversation, favorite = false, toggleFavorite, open, search, showMembers, titleRef, callControls, memberCount, openProfile }: {
   conversation: Conversation; favorite?: boolean; toggleFavorite?: () => void; open?: (panel: Panel) => void; search?: () => void;
   showMembers?: () => void;
   titleRef: React.Ref<HTMLHeadingElement>;
   callControls?: React.ReactNode;
   memberCount?: number;
+  openProfile?: (source: HTMLElement) => void;
 }) {
   return (
     <header className="chat-header">
       <div className="chat-titlebar">
-        <div className="chat-title">{conversation.person ? <Avatar person={conversation.person} status={Boolean(open)} /> : <Icon name={conversation.private ? "lock" : "hash"} />}<h1 ref={titleRef} tabIndex={-1}>{conversation.name}</h1></div>
+        <div className="chat-title">{conversation.person ? openProfile
+          ? <button type="button" className="employee-author-link" aria-label={"View profile for " + conversation.name} onClick={event => openProfile(event.currentTarget)}><Avatar person={conversation.person} /></button>
+          : <Avatar person={conversation.person} status={Boolean(open)} /> : <Icon name={conversation.private ? "lock" : "hash"} />}<h1 ref={titleRef} tabIndex={-1}>{conversation.name}</h1></div>
         {toggleFavorite && <IconButton icon="star" label="Favorite conversation" aria-pressed={favorite} className={favorite ? "favorite" : ""} onClick={toggleFavorite} />}
         <div className="chat-actions">
           {callControls}
@@ -71,13 +74,14 @@ function ChannelWelcome({ conversation, empty, open }: { conversation: Conversat
   );
 }
 
-export function MessageList({ conversation, messages, open, target, historyControl, live, showBeginning, sentId, actions, edit, jump, unreadId }: {
+export function MessageList({ conversation, messages, open, target, historyControl, live, showBeginning, sentId, actions, edit, jump, unreadId, openProfile }: {
   conversation: Conversation; messages: Message[]; open?: (panel: Panel) => void; target?: { id: string }; historyControl?: React.ReactNode;
   live?: boolean; showBeginning?: boolean; sentId?: string;
   actions?: (message: Message) => React.ReactNode;
   edit?: (message: Message) => React.ReactNode;
   jump?: (id: string) => void;
   unreadId?: string;
+  openProfile?: (id: string, source: HTMLElement) => void;
 }) {
   const scroll = useRef<HTMLDivElement>(null);
   const latest = messages.at(-1);
@@ -159,7 +163,9 @@ export function MessageList({ conversation, messages, open, target, historyContr
                 <div className="date-line"><span>{dateLabel(message.createdAt)}</span></div>}
               {unreadId === message.id && <div className="date-line unread-line"><span>Unread from here</span></div>}
               <article id={"message-" + message.id} className={target?.id === message.id ? "message message-target" : "message"}>
-                <Avatar person={message.author} />
+                {openProfile && message.author.initials !== "?" ? <button type="button" className="employee-author-link"
+                  aria-label={"View profile for " + message.author.name} onClick={event => openProfile(message.author.id, event.currentTarget)}><Avatar person={message.author} /></button>
+                  : <Avatar person={message.author} />}
                 <div className="message-body">
                   <div className="message-heading"><strong>{message.author.name}</strong>{message.createdAt
                     ? <time dateTime={message.createdAt}>{message.time}</time> : <span>{message.time}</span>}

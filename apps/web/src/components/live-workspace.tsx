@@ -23,6 +23,11 @@ import { messageCanSend, messagePlainText } from "@/lib/rich-message";
 import { isSocketId } from "@/lib/api/events";
 import { MessageActions, MessageEditForm, messageActionError } from "./message-actions";
 import { PersonalMessages } from "./message-personal";
+import { EmployeeMenu } from "./employee-menu";
+import { EmployeeProfilePanel, EditEmployeeStatus, type ProfileTarget } from "./employee-profile-panel";
+import { EmployeeAccountSettings } from "./employee-account-settings";
+import { CustomPause } from "./profile-notifications";
+import { useEmployeeAccount } from "./use-employee-account";
 import { MessageContent } from "./message-content";
 import { Modal } from "./dialogs";
 import { NavigationRail, WorkspaceSidebar } from "./navigation";
@@ -98,6 +103,12 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
   const [selected, setSelected] = useState("");
   const [target, setTarget] = useState<{ conversation: string; id: string }>();
   const [personalOpen, setPersonalOpen] = useState(false);
+  const [accountView, setAccountView] = useState<{ type: "profile"; target?: ProfileTarget } | { type: "settings"; contact?: boolean }>();
+  const [accountDialog, setAccountDialog] = useState<"status" | "pause">();
+  const [profileRevision, setProfileRevision] = useState(0);
+  const refreshProfiles = useCallback(() => setProfileRevision(value => value + 1), []);
+  const employeeMenuTrigger = useRef<HTMLButtonElement>(null);
+  const profileOpener = useRef<HTMLElement | null>(null);
   const [personal, setPersonal] = useState<PersonalItem[]>();
   const [personalFailed, setPersonalFailed] = useState(false);
   const [unread, setUnread] = useState<UnreadMarker[]>([]);
@@ -143,6 +154,12 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
       setExpired(true);
     }
   }, [socket]);
+
+  const account = useEmployeeAccount(workspaceId, connection, socket, expired, checkSession, refreshProfiles);
+  const notificationControls = {
+    timezone: account.profile?.timezone ?? "Asia/Kolkata", until: account.profile?.notifications.paused_until,
+    now: account.now, busy: account.busy, pause: account.pause, resume: account.resume,
+  };
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -211,7 +228,7 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
     }
     void loadNames();
     return () => request.abort();
-  }, [adapter, checkSession, expired, items]);
+  }, [adapter, checkSession, expired, items, profileRevision]);
 
   const callUnauthorized = useCallback(() => checkSession(new ApiError("http", 401)), [checkSession]);
   const calls = useCalls(realtimeEnabled && !expired, callUnauthorized);
@@ -334,6 +351,7 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
 
   function choose(id: string, message?: string) {
     if (!leaveAdmin()) return;
+    setAccountView(undefined);
     setSelected(id);
     setTarget(message ? { conversation: id, id: message } : undefined);
     if (window.location.search) window.history.replaceState(window.history.state, "", window.location.pathname);
@@ -341,33 +359,60 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
     requestAnimationFrame(() => title.current?.focus({ preventScroll: true }));
   }
 
+  function showProfile(target?: ProfileTarget, opener?: HTMLElement) {
+    if (!leaveAdmin()) return;
+    profileOpener.current = opener ?? employeeMenuTrigger.current;
+    setMobileOpen(false);
+    setAccountView(target && target.id !== account.profile?.id ? { type: "profile", target } : { type: "profile" });
+  }
+
+  function showAccountSettings(contact = false) {
+    if (!leaveAdmin()) return;
+    profileOpener.current = employeeMenuTrigger.current;
+    setMobileOpen(false);
+    setAccountView({ type: "settings", contact });
+  }
+
+  function closeAccount() {
+    setAccountView(undefined);
+    requestAnimationFrame(() => {
+      if (profileOpener.current?.isConnected) profileOpener.current.focus({ preventScroll: true });
+      else employeeMenuTrigger.current?.focus({ preventScroll: true });
+    });
+  }
+
   function goHome() {
     const home = conversations.find(item => !item.person && item.name === "general")
       ?? conversations.find(item => !item.person) ?? conversations[0];
     if (home) choose(home.id);
-    else closeAdmin();
+    else { setAccountView(undefined); closeAdmin(); }
   }
 
   return (
     <div className={'workspace live-workspace' + (mobileOpen ? " mobile-navigation-open" : "") + (desktopCollapsed ? " sidebar-collapsed" : "")}>
       <LiveWorkspaceBar conversations={conversations} choose={choose} callId={calls.call?.id}
         openPersonal={() => { refreshMessageState(); setPersonalOpen(true); }}
-        due={personal?.filter(item => item.kind === "reminder" && item.available && item.due_at && now >= Date.parse(item.due_at)).length}
+        due={account.paused ? 0 : personal?.filter(item => item.kind === "reminder" && item.available && item.due_at && now >= Date.parse(item.due_at)).length}
         connection={{ label: realtimeEnabled ? "Realtime " + connectionLabels[connection].toLowerCase() : "Realtime unavailable",
           active: realtimeEnabled && connection === "connected" }}
-        signOut={signOut && (() => { if (leaveAdmin()) signOut(); })} signOutError={signOutError}
+        signOutError={signOutError}
         navigation={{ expanded: mobileOpen, toggle: toggleMobile }} navigationButtonRef={toggle} />
-      <NavigationRail home={goHome} sidebar={{
+      <NavigationRail home={goHome} employeeMenu={<EmployeeMenu profile={account.profile} trigger={employeeMenuTrigger}
+        notifications={notificationControls} onAvailability={value => { void account.availability(value).catch(() => {}); }}
+        onStatus={() => setAccountDialog("status")} onProfile={() => showProfile()} onSettings={() => showAccountSettings()}
+        onCustomPause={() => setAccountDialog("pause")} onLogout={signOut && (() => { if (leaveAdmin()) signOut(); })}
+        error={account.error} retry={account.retry} />} sidebar={{
         expanded: narrow ? mobileOpen : !desktopCollapsed,
         toggle: narrow ? toggleMobile : () => setDesktopCollapsed(value => !value),
       }} administration={canAdmin ? { active: showingAdmin, checking: checkingAdmin,
-        open: () => { setMobileOpen(false); setAdminOpen(true); } } : undefined} />
+        open: () => { setAccountView(undefined); setMobileOpen(false); setAdminOpen(true); } } : undefined} />
       <WorkspaceSidebar conversations={conversations} unread={new Set(unread.map(marker => marker.conversation_id))} activeId={conversation?.id ?? ""} choose={choose}
         newDirectMessage={capabilities.includes("dm.create") ? () => setDmPicker(true) : undefined}
         channelActions={{create: createScopes.workspace || createScopes.departments.length ? () => setChannelPanel("create") : undefined,
           browse: capabilities.includes("channel.discover") ? () => setChannelPanel("browse") : undefined, inProgress: meetings.activeChannels}} live ready={items.status === "ready"}
         hidden={desktopCollapsed && !mobileOpen} mobileOpen={mobileOpen} closeMobile={closeNavigation} closeButtonRef={closeButton} />
-      <div className="live-conversation-slot" hidden={showingAdmin}>
+      <div className={accountView?.type === "profile" ? "live-conversation-slot employee-profile-layout" : "live-conversation-slot"} hidden={showingAdmin}>
+      <div className="employee-conversation" inert={narrow && accountView?.type === "profile"} hidden={accountView?.type === "settings"}>
       {conversation ? <LiveConversation key={workspaceChildKey("conversation", conversation.id)} conversation={conversation} adapter={adapter}
         title={title} people={people[conversation.id] ?? emptyPeople}
         destinations={conversations} personal={personal ?? emptyPersonal} refreshMessageState={refreshMessageState}
@@ -377,7 +422,8 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
         savedDraft={drafts.get(conversation.id)} updateDraft={updateDraft}
         permissions={permission} updateChannel={permission.includes("channel.update") ? async(name,description) => { await administration.updateChannel(conversation.id,name,description); refreshConversations(); } : undefined} archive={permission.includes("channel.archive") ? async () => { await administration.archive(conversation.id); refreshConversations(); } : undefined} rememberSend={rememberSend} calls={calls} meetingBusy={Boolean(meetings.joined) || meetings.busy}
         meetingControls={!conversation.person && <MeetingActions conversation={conversation} meetings={meetings} blocked={dmBusy} canStart={permission.includes("meeting.start")} canJoin={permission.includes("meeting.join")} />}
-        memberRevision={attempt} onLeave={() => { setSelected(""); refreshConversations(); }} socket={realtimeEnabled ? socket : undefined} /> :
+        onProfile={(id, source) => showProfile({ id, conversation: conversation.id }, source)}
+        memberRevision={attempt + profileRevision} onLeave={() => { setSelected(""); refreshConversations(); }} socket={realtimeEnabled ? socket : undefined} /> :
         <main className="chat">
           {items.status === "loading" && <WorkspaceStatus loading="Loading conversations…" />}
           {items.status === "error" && <WorkspaceStatus error={items.error} retry={() => {
@@ -387,6 +433,17 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
           {items.status === "ready" && <p className="workspace-state">You don’t belong to any conversations in this workspace yet.</p>}
         </main>}
       </div>
+      {accountView?.type === "profile" && <EmployeeProfilePanel own={account.profile} target={accountView.target}
+        api={account.api} revision={profileRevision + attempt} now={account.now} close={closeAccount} edit={() => showAccountSettings(true)} onError={checkSession} />}
+      {accountView?.type === "settings" && <EmployeeAccountSettings profile={account.profile} startContact={accountView.contact}
+        api={account.api} accessRevision={attempt} canAdmin={canAdmin} capabilities={capabilities} notifications={notificationControls}
+        close={closeAccount} customPause={() => setAccountDialog("pause")} save={account.save} onError={checkSession} error={account.error} />}
+      </div>
+      {accountDialog === "status" && account.profile && <EditEmployeeStatus profile={account.profile} save={account.save} close={() => {
+        setAccountDialog(undefined);
+        requestAnimationFrame(() => employeeMenuTrigger.current?.focus({ preventScroll: true }));
+      }} />}
+      {accountDialog === "pause" && account.profile && <CustomPause {...notificationControls} close={() => setAccountDialog(undefined)} />}
       {target && items.status === "ready" && !conversations.some(item => item.id === target.conversation) &&
         <Modal title="Message unavailable" close={() => setTarget(undefined)}><p>You cannot open this message in the current workspace.</p></Modal>}
       {personalOpen && <PersonalMessages api={adapter.actions} items={personal} failed={personalFailed} refresh={refreshMessageState}
@@ -413,7 +470,7 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
   );
 }
 
-function LiveConversation({ conversation, adapter, title, people, rememberMembers, checkSession, pendingSend, rememberSend, savedDraft, updateDraft, socket, calls, meetingBusy, meetingControls, memberRevision, onLeave, permissions, archive, updateChannel, destinations, personal, refreshMessageState, target, unread }: {
+function LiveConversation({ conversation, adapter, title, people, rememberMembers, checkSession, pendingSend, rememberSend, savedDraft, updateDraft, socket, calls, meetingBusy, meetingControls, memberRevision, onLeave, permissions, archive, updateChannel, destinations, personal, refreshMessageState, target, unread, onProfile }: {
   conversation: Conversation;
   adapter: Adapter;
   title: React.Ref<HTMLHeadingElement>;
@@ -434,6 +491,7 @@ function LiveConversation({ conversation, adapter, title, people, rememberMember
   refreshMessageState: () => void;
   unread?: UnreadMarker;
   target?: string;
+  onProfile: (id: string, source: HTMLElement) => void;
   updateChannel?: (name:string,description:string)=>Promise<void>;
   meetingControls?: React.ReactNode;
   memberRevision: number;
@@ -656,7 +714,7 @@ function LiveConversation({ conversation, adapter, title, people, rememberMember
 
   return (
     <main className="chat">
-      <ChatHeader conversation={conversation} titleRef={title} showMembers={permissions.includes("channel.member.list") ? () => setShowMembers(true) : undefined} memberCount={!conversation.person && members.status === "ready" ? members.value.length : undefined} callControls={conversation.person ? calls.ready && permissions.includes("call.start") && <div className="chat-call-controls" role="group" aria-label="Direct message calls">
+      <ChatHeader conversation={conversation} titleRef={title} openProfile={conversation.person ? source => onProfile(conversation.person!.id, source) : undefined} showMembers={permissions.includes("channel.member.list") ? () => setShowMembers(true) : undefined} memberCount={!conversation.person && members.status === "ready" ? members.value.length : undefined} callControls={conversation.person ? calls.ready && permissions.includes("call.start") && <div className="chat-call-controls" role="group" aria-label="Direct message calls">
         <IconButton icon="phone" label="Start voice call" disabled={meetingBusy} onClick={() => calls.start(id,"voice")} />
         <IconButton icon="video" label="Start video call" disabled={meetingBusy} onClick={() => calls.start(id,"video")} />
       </div> : meetingControls} />
@@ -664,7 +722,7 @@ function LiveConversation({ conversation, adapter, title, people, rememberMember
       {history.status === "error" && <WorkspaceStatus error={history.error} retry={reload} />}
       {page && <>
         <MessageList conversation={conversation} messages={messages} live showBeginning={!page.next_cursor} sentId={sentId}
-          target={targetSelection} jump={messageId => setJumped({ id: messageId, source: target })} unreadId={unread?.message_id}
+          target={targetSelection} openProfile={onProfile} jump={messageId => setJumped({ id: messageId, source: target })} unreadId={unread?.message_id}
           actions={message => {
             const entry = byId.get(message.id);
             return entry ? <MessageActions entry={entry} api={adapter.actions} conversation={conversation}
@@ -727,7 +785,7 @@ function LiveConversation({ conversation, adapter, title, people, rememberMember
         {members.status === "loading" && <WorkspaceStatus loading="Loading members…" />}
         {members.status === "error" && <WorkspaceStatus error={members.error} retry={reload} />}
         {members.status === "ready" && (members.value.length ?
-          <ul className="conversation-members">{members.value.map((person) => <li key={person.id}><Avatar person={person} />{person.name}{person.roles?.slice(0,1).map(role=><RoleBadge key={role.name} {...role} />)}</li>)}</ul> :
+          <ul className="conversation-members">{members.value.map((person) => <li key={person.id}><button type="button" className="employee-member-link" onClick={event => { setShowMembers(false); onProfile(person.id, event.currentTarget); }}><Avatar person={person} />{person.name}</button>{person.roles?.slice(0,1).map(role=><RoleBadge key={role.name} {...role} />)}</li>)}</ul> :
           <p>No active members to display.</p>)}
         {!conversation.person && <ChannelMemberControls id={id} members={members.status === "ready" ? members.value : []}
           adapter={adapter} changed={refreshMembers} left={onLeave} failure={checkSession} archive={archive} updateChannel={updateChannel} channel={conversation} />}

@@ -239,6 +239,20 @@ func (h *Hub) NotifyCall(first, second string) {
 	}
 }
 
+// NotifyProfile publishes invalidations only. Room recipients are reauthorized by the socket writer.
+func (h *Hub) NotifyProfile(employee, workspace string, conversations []string) {
+	h.notifyEmployee(employee, "profile.changed")
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, id := range conversations {
+		for c, sub := range h.rooms[room{workspaceID: workspace, conversationID: id}] {
+			if c.employeeID != employee {
+				c.enqueue(outbound{value: response{Version: Version, Type: "conversation.profiles_changed", ConversationID: id}, sub: sub})
+			}
+		}
+	}
+}
+
 func (h *Hub) NotifyChannel(employee string) {
 	h.notifyEmployee(employee, "channel.changed")
 }

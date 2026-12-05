@@ -49,6 +49,8 @@ export function createWorkspaceSocket({
   let running = false;
   let onChannelChanged: (() => void) | undefined;
   let onPermissionsChanged: (() => void) | undefined;
+  let onProfileChanged: (() => void) | undefined;
+  let onConversationProfilesChanged: (() => void) | undefined;
   let onMeetingChanged: ((id: string) => void) | undefined;
   let onCallChanged: (() => void) | undefined;
   let onMessageStateChanged: (() => void) | undefined;
@@ -163,6 +165,9 @@ export function createWorkspaceSocket({
           if (value?.version === 1 && (value.type === "message.personal_changed" || value.type === "conversation.unread_updated")) {
             onMessageStateChanged?.(); return;
           }
+          if (value?.version === 1 && value.type === "profile.changed") { onProfileChanged?.(); return; }
+          if (value?.version === 1 && value.type === "conversation.profiles_changed" && active &&
+              active === desired && value.conversation_id === active.id) { onConversationProfilesChanged?.(); return; }
           if (value?.version === 1 && value.type === "call.changed") { onCallChanged?.(); return; }
           if (value?.version === 1 && value.type === "permissions.updated") { onPermissionsChanged?.(); return; }
           if (value?.version === 1 && (value.type === "channel.changed" || value.type === "conversation.changed")) { onChannelChanged?.(); return; }
@@ -216,6 +221,11 @@ export function createWorkspaceSocket({
     watchMessageState(listener: () => void) {
       onMessageStateChanged = listener;
       return () => { if (onMessageStateChanged === listener) onMessageStateChanged = undefined; };
+    },
+    watchProfile(listener: () => void, roomChanged: () => void) {
+      onProfileChanged = listener;
+      onConversationProfilesChanged = roomChanged;
+      return () => { onProfileChanged = undefined; onConversationProfilesChanged = undefined; };
     },
     watchPermissions(listener: () => void) {
       onPermissionsChanged=listener;

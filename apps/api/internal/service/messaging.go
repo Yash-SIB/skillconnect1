@@ -50,9 +50,10 @@ type RoleBadge struct {
 }
 
 type Member struct {
-	ID          string      `json:"id"`
-	DisplayName string      `json:"display_name"`
-	Roles       []RoleBadge `json:"roles,omitempty"`
+	ID           string      `json:"id"`
+	DisplayName  string      `json:"display_name"`
+	Roles        []RoleBadge `json:"roles,omitempty"`
+	Availability string      `json:"availability,omitempty"`
 }
 
 type Message struct {

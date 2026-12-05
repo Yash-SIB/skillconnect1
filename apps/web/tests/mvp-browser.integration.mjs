@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { verifyAdministration, verifyAdminRevocation, verifyNoAdmin } from "./admin-ui.integration.mjs";
 import { verifyMessageActions } from "./message-actions.integration.mjs";
+import { verifyEmployeeProfile } from "./employee-profile.integration.mjs";
 import { verifyRichComposer } from "./rich-composer.integration.mjs";
 
 const origin = process.env.MVP_TEST_ORIGIN ?? "http://127.0.0.1:8080";
@@ -22,9 +23,10 @@ const db = new URL(process.env.TEST_DATABASE_URL ?? "invalid:");
 assert.ok(binary && keys.every((key) => /^[A-Za-z0-9_-]{43}$/.test(key)));
 assert.equal(db.hostname, "127.0.0.1");
 const adminOnly = process.env.MVP_TEST_ADMIN_UI === "true";
+const profileOnly = process.env.MVP_TEST_EMPLOYEE_PROFILE === "true";
 const messageActionsOnly = process.env.MVP_TEST_MESSAGE_ACTIONS === "true";
-assert.equal(db.pathname, adminOnly || messageActionsOnly ? "/skillconnect_rbac_test" : "/skillconnect_mvp");
-if (adminOnly || messageActionsOnly) assert.ok(process.env.MVP_TEST_ORIGIN && new URL(origin).port !== "8080", "use a separate test gateway port");
+assert.equal(db.pathname, adminOnly || messageActionsOnly || profileOnly ? "/skillconnect_rbac_test" : "/skillconnect_mvp");
+if (adminOnly || messageActionsOnly || profileOnly) assert.ok(process.env.MVP_TEST_ORIGIN && new URL(origin).port !== "8080", "use a separate test gateway port");
 
 const children = [];
 async function until(check, label) {
@@ -56,9 +58,12 @@ async function browser(executable) {
   let duplicateKeyWarnings = 0;
   let clientErrors = 0;
   let failingMethod;
+  let ownProfilePatches = 0;
   socket.onmessage = ({ data }) => {
     const response = JSON.parse(data);
     pending.get(response.id)?.(response);
+    const request = response.method === "Network.requestWillBeSent" ? response.params.request : undefined;
+    if (request?.method === "PATCH" && new URL(request.url).pathname === "/api/v1/me/profile") ownProfilePatches++;
     if (response.method === "Fetch.requestPaused") {
       const { requestId, request } = response.params;
       if (request.method !== failingMethod) {
@@ -124,7 +129,7 @@ async function browser(executable) {
     failingMethod = method;
     await call("Fetch.enable", { patterns: [{ urlPattern, requestStage: "Request" }] });
   }
-  return { run, go, shows, click, call, failNextRequest, callSignals: () => callSignals, meetingSignals: () => meetingSignals, duplicateKeyWarnings: () => duplicateKeyWarnings, clientErrors: () => clientErrors, close: () => socket.close() };
+  return { run, go, shows, click, call, failNextRequest, ownProfilePatches: () => ownProfilePatches, callSignals: () => callSignals, meetingSignals: () => meetingSignals, duplicateKeyWarnings: () => duplicateKeyWarnings, clientErrors: () => clientErrors, close: () => socket.close() };
 }
 
 async function choose(browser) {
@@ -198,9 +203,9 @@ function membership(value) {
   assert.equal(run.status, 0, "fixture membership change");
 }
 
-let a, b, c;
+let a, b, c, secondSession;
 async function runScenarios() {
-  if (messageActionsOnly) {
+  if (messageActionsOnly || profileOnly) {
     assert.ok(thirdKey, "configure the third fixture employee");
     a = await browser(binary);
     b = await browser(edgeBinary ?? binary);
@@ -208,8 +213,22 @@ async function runScenarios() {
     await login(a, "employee-a", keys[0]);
     await login(b, "employee-b", keys[1]);
     await login(c, "employee-c", thirdKey, true, false);
-    await verifyRichComposer(a, b, c, until, choose, fillEditor);
-    await verifyMessageActions(a, b, c, until, send, fillEditor);
+    if (profileOnly) {
+      secondSession = await browser(binary);
+      await login(secondSession, "employee-a", keys[0]);
+      await verifyEmployeeProfile(a, b, secondSession, until, choose, fillEditor);
+      await secondSession.run("document.querySelector('.employee-rail-button').click()");
+      await until(() => secondSession.run("Boolean(document.querySelector('.employee-menu:popover-open'))"), "logout menu opens");
+      await secondSession.click("Sign out of SkillConnect");
+      await until(() => secondSession.shows("individually provisioned access key"), "profile menu logout");
+      const profilePath = "/api/v1/me/profile?workspace_id=f0000000-0000-4000-8000-000000000001";
+      assert.equal(await secondSession.run("fetch("+JSON.stringify(profilePath)+").then(r=>r.status)"), 401);
+      assert.equal(await a.run("fetch("+JSON.stringify(profilePath)+").then(r=>r.status)"), 200);
+    }
+    if (messageActionsOnly) {
+      await verifyRichComposer(a, b, c, until, choose, fillEditor);
+      await verifyMessageActions(a, b, c, until, send, fillEditor);
+    }
     return;
   }
   if (adminOnly) {
@@ -679,7 +698,8 @@ async function runScenarios() {
       "fetch('/api/v1/conversations/" + channel + "/messages',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_id:crypto.randomUUID(),body:'denied'})}).then(r=>r.status)])");
     assert.deepEqual(status,[404,404]);
   } finally { membership("NULL"); }
-  await b.click("Sign out");
+  await b.run("document.querySelector('.employee-rail-button')?.click()");
+  await b.click("Sign out of SkillConnect");
   await until(() => b.shows("individually provisioned access key"), "sign-out");
   assert.equal(await b.run("fetch('/api/v1/conversations/" + channel + "/messages').then(r=>r.status)"),401);
   assert.equal(await b.run("new Promise(resolve=>{const ws=new WebSocket(location.origin.replace('http:', 'ws:') + '/api/v1/ws'); ws.onopen=()=>{ws.close();resolve(false)}; ws.onerror=()=>resolve(true);})"),true);
@@ -697,6 +717,7 @@ try {
   a?.close();
   b?.close();
   c?.close();
+  secondSession?.close();
   for (const child of children) {
     if (child.pid) spawnSync("taskkill.exe", ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore" });
   }

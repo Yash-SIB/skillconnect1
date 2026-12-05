@@ -71,7 +71,10 @@ func TestMessageActionsPostgres(t *testing.T) {
 	bad := "~skillconnect.rich.v1~\n" + `{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Link","marks":[{"type":"link","attrs":{"href":"javascript:example"}}]}]}]}`
 	call("POST", publicList, alex, richPayload(93, bad), 400)
 	call("PATCH", publicList+"/"+rich.ID, alex, fmt.Sprintf(`{"action_version":1,"body":%q}`, bad), 400)
+	testdb.Exec(t, ctx, pool, "UPDATE users SET display_name='Alex Renamed' WHERE id=$1", alex)
+	call("PATCH", publicList+"/"+rich.ID, alex, fmt.Sprintf(`{"action_version":1,"body":%q}`, strings.ReplaceAll(richBody, "Alex", "Spoofed Name")), 400)
 	call("PATCH", publicList+"/"+rich.ID, alex, fmt.Sprintf(`{"action_version":1,"body":%q}`, strings.ReplaceAll(richBody, "Formatted", "Edited")), 200)
+	testdb.Exec(t, ctx, pool, "UPDATE users SET display_name='Alex' WHERE id=$1", alex)
 	richForward := fmt.Sprintf(`{"client_id":"cccccccc-cccc-cccc-cccc-cccccccccc90","destination_id":%q}`, dm)
 	copiedRich := decode[service.Message](t, call("POST", publicList+"/"+rich.ID+"/forward", alex, richForward, 201))
 	if strings.Contains(copiedRich.Body, alex) || !strings.Contains(copiedRich.Body, "@Alex") || !strings.Contains(copiedRich.Body, "underline") {

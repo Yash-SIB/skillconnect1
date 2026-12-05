@@ -4,7 +4,7 @@ import { AppsPreview, demoApps } from "./apps";
 import { Icon } from "./icon";
 import { Avatar, IconButton } from "./ui";
 
-export function Modal({ title, close, children }: { title: string; close: () => void; children: React.ReactNode }) {
+export function Modal({ title, close, children, className }: { title: string; close: () => void; children: React.ReactNode; className?: string }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
 
@@ -16,7 +16,7 @@ export function Modal({ title, close, children }: { title: string; close: () => 
   }, []);
 
   return (
-    <dialog ref={ref} className="dialog" aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); close(); }} onKeyDown={(event) => {
+    <dialog ref={ref} className={className ? "dialog " + className : "dialog"} aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); close(); }} onKeyDown={(event) => {
       if (event.key === "Escape" && !event.nativeEvent.isComposing) {
         event.preventDefault();
         event.stopPropagation();

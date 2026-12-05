@@ -98,7 +98,7 @@ func (r Messaging) CreateMessage(ctx context.Context, employeeID, conversationID
 				return err
 			}
 		}
-		if err := validateMessageMentions(ctx, tx, employeeID, conversationID, input.Body); err != nil {
+		if err := validateMessageMentions(ctx, tx, employeeID, conversationID, input.Body, ""); err != nil {
 			return err
 		}
 		message, created, err = insertMessage(ctx, tx, employeeID, access.workspaceID, conversationID, input, "", "")

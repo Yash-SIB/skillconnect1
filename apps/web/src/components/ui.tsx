@@ -7,7 +7,7 @@ export function IconButton({ icon, label, className = "", ...props }: ComponentP
 }
 
 export function Avatar({ person, status = false }: { person: Person; status?: boolean }) {
-  return <span className={`avatar ${person.color}`} aria-hidden="true">{person.initials}{status && <i className={person.online ? "online" : ""} />}</span>;
+  return <span className={`avatar ${person.color}`} aria-hidden="true">{person.initials}{person.availability ? <i className={person.availability === "active" ? "online" : ""} /> : status && <i className={person.online ? "online" : ""} />}</span>;
 }
 
 export function BrandMark() {
