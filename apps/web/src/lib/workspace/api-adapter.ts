@@ -1,3 +1,4 @@
+import { createMessageActions } from "../api/message-actions.ts";
 import { createMessagingClient } from "../api/client.ts";
 import type { ApiConversation, ApiMember, ApiMessage, ChannelVisibility, HistoryQuery, SendMessageRequest } from "../api/models.ts";
 import type { Conversation, Message, Person } from "./models.ts";
@@ -15,10 +16,10 @@ function unknownPerson(id: string, name: string): Person {
 
 export function displayConversation(item: ApiConversation, members?: ReadonlyMap<string, Person>): Conversation {
   if (item.kind === "channel") {
-    return { id: item.id, name: item.name, description: item.description ?? "", private: item.visibility === "private" };
+    return { id: item.id, name: item.name, description: item.description ?? "", private: item.visibility === "private", canForwardTo: item.can_forward_to === true };
   }
   const person = members?.get(item.peer_id) ?? unknownPerson(item.peer_id, "Direct message");
-  return { id: item.id, name: person.name, description: "", person };
+  return { id: item.id, name: person.name, description: "", person, canForwardTo: item.can_forward_to === true };
 }
 
 export function displayMessage(item: ApiMessage, members: ReadonlyMap<string, Person>): Message {
@@ -28,11 +29,16 @@ export function displayMessage(item: ApiMessage, members: ReadonlyMap<string, Pe
     text: item.body,
     time: new Date(item.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }),
     createdAt: item.created_at,
+    parentId: item.parent_message_id,
+    forwardedAuthor: item.forwarded_author,
+    edited: Boolean(item.edited_at),
+    deleted: Boolean(item.deleted_at),
   };
 }
 
 export function createApiWorkspace(workspaceId: string, client = createMessagingClient()) {
   return {
+    actions: createMessageActions(workspaceId, client),
     async employees(term: string, signal?: AbortSignal) {
       return (await client.employees(workspaceId, term, signal)).map(displayMember);
     },

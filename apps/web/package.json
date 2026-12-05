@@ -10,9 +10,18 @@
     "test": "node --experimental-strip-types --test tests/*.test.mjs"
   },
   "dependencies": {
+    "@floating-ui/dom": "1.8.0",
+    "@hugeicons/core-free-icons": "4.4.0",
+    "@hugeicons/react": "1.1.10",
     "@livekit/components-react": "2.9.26",
     "@livekit/components-styles": "1.2.0",
+    "@tiptap/core": "3.35.1",
+    "@tiptap/pm": "3.35.1",
+    "@tiptap/react": "3.35.1",
+    "@tiptap/starter-kit": "3.35.1",
+    "emoji-picker-react": "5.1.4",
     "livekit-client": "2.25.0",
+    "lucide-react": "1.87.0",
     "next": "16.4.6",
     "react": "19.3.0",
     "react-dom": "19.3.0"

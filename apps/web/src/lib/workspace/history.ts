@@ -30,7 +30,8 @@ export function mergeMessages(current: ApiMessage[], incoming: ApiMessage[]) {
   if (incoming.length === 0) return current;
   const messages = new Map(current.map((message) => [message.id, message]));
   for (const message of incoming) {
-    if (!messages.has(message.id)) messages.set(message.id, message);
+    const previous = messages.get(message.id);
+    if (!previous || (message.action_version ?? 0) > (previous.action_version ?? 0)) messages.set(message.id, message);
   }
   return [...messages.values()].sort(newestFirst);
 }

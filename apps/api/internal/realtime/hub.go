@@ -172,6 +172,26 @@ func (h *Hub) PublishMessageCreated(message service.Message) {
 	}
 }
 
+// NotifyMessage sends an invalidation through the existing, reauthorized subscription.
+func (h *Hub) NotifyMessage(message service.Message, kind string) {
+	key := room{workspaceID: message.WorkspaceID, conversationID: message.ConversationID}
+	event := MessageChangeEvent{Version: Version, Type: kind, ConversationID: message.ConversationID,
+		MessageID: message.ID, ActionVersion: message.Version}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for c, sub := range h.rooms[key] {
+		c.enqueue(outbound{value: event, sub: sub})
+	}
+}
+
+func (h *Hub) NotifyUnread(employee string) {
+	h.notifyEmployee(employee, "conversation.unread_updated")
+}
+
+func (h *Hub) NotifyPersonal(employee string) {
+	h.notifyEmployee(employee, "message.personal_changed")
+}
+
 func (c *client) reply(kind, conversationID, code string) {
 	c.enqueue(outbound{value: response{Version: Version, Type: kind, ConversationID: conversationID, Code: code}})
 }

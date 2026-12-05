@@ -53,6 +53,7 @@ func run() error {
 		health.Database = repository.PostgresHealth{Pool: pool}
 		store := repository.Messaging{Pool: pool}
 		messaging.Store = store
+		messaging.Actions = store
 		authorizer = store
 	} else {
 		log.Print("DATABASE_URL is unset; serving health without a database check")
@@ -77,6 +78,9 @@ func run() error {
 	}
 	messaging.Publisher = hub
 	messaging.NotifyConversation = hub.NotifyConversation
+	messaging.NotifyMessage = hub.NotifyMessage
+	messaging.NotifyUnread = hub.NotifyUnread
+	messaging.NotifyPersonal = hub.NotifyPersonal
 
 	router := httpapi.NewRouter(health, messaging, verifier, socket)
 	httpapi.Administration{Store: authz.Admin{Pool: pool, Notify: hub.NotifyPermission}}.Register(router, verifier)

@@ -23,14 +23,15 @@ type InputError string
 func (e InputError) Error() string { return string(e) }
 
 type Conversation struct {
-	ID          string    `json:"id"`
-	WorkspaceID string    `json:"workspace_id"`
-	Kind        string    `json:"kind"`
-	Name        string    `json:"name,omitempty"`
-	Visibility  string    `json:"visibility,omitempty"`
-	PeerID      string    `json:"peer_id,omitempty"`
-	Description string    `json:"description,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
+	ID           string    `json:"id"`
+	WorkspaceID  string    `json:"workspace_id"`
+	Kind         string    `json:"kind"`
+	Name         string    `json:"name,omitempty"`
+	Visibility   string    `json:"visibility,omitempty"`
+	PeerID       string    `json:"peer_id,omitempty"`
+	Description  string    `json:"description,omitempty"`
+	CreatedAt    time.Time `json:"created_at"`
+	CanForwardTo bool      `json:"can_forward_to,omitempty"`
 }
 
 type ConversationInput struct {
@@ -55,18 +56,27 @@ type Member struct {
 }
 
 type Message struct {
-	ID             string    `json:"id"`
-	ConversationID string    `json:"conversation_id"`
-	SenderID       string    `json:"sender_id"`
-	ClientID       string    `json:"client_id"`
-	Body           string    `json:"body"`
-	CreatedAt      time.Time `json:"created_at"`
-	WorkspaceID    string    `json:"-"`
+	ID              string     `json:"id"`
+	ConversationID  string     `json:"conversation_id"`
+	SenderID        string     `json:"sender_id"`
+	ClientID        string     `json:"client_id"`
+	Body            string     `json:"body"`
+	CreatedAt       time.Time  `json:"created_at"`
+	WorkspaceID     string     `json:"-"`
+	ParentID        string     `json:"parent_message_id,omitempty"`
+	ForwardedAuthor string     `json:"forwarded_author,omitempty"`
+	EditedAt        *time.Time `json:"edited_at,omitempty"`
+	DeletedAt       *time.Time `json:"deleted_at,omitempty"`
+	Version         int        `json:"action_version,omitempty"`
+	Reactions       []Reaction `json:"reactions,omitempty"`
+	CanEdit         bool       `json:"can_edit,omitempty"`
+	CanDelete       bool       `json:"can_delete,omitempty"`
 }
 
 type MessageInput struct {
 	ClientID string `json:"client_id"`
 	Body     string `json:"body"`
+	ParentID string `json:"parent_message_id,omitempty"`
 }
 
 type MessagePage struct {
@@ -87,6 +97,10 @@ type Messaging struct {
 	Store              MessagingStore
 	Publisher          MessagePublisher
 	NotifyConversation func(string)
+	Actions            MessageActions
+	NotifyMessage      func(Message, string)
+	NotifyUnread       func(string)
+	NotifyPersonal     func(string)
 }
 
 // MessagePublisher receives only newly created, committed messages.
@@ -217,14 +231,19 @@ func (s Messaging) CreateMessage(ctx context.Context, employeeID, conversationID
 	if !idPattern.MatchString(input.ClientID) {
 		return Message{}, false, InputError("client_id must be a UUID")
 	}
-	if strings.TrimSpace(input.Body) == "" || strings.ContainsRune(input.Body, 0) ||
-		!utf8.ValidString(input.Body) || utf8.RuneCountInString(input.Body) > 4000 {
-		return Message{}, false, InputError("body must contain nonblank text of up to 4000 characters, without NUL bytes")
+	if err := validateMessageBody(input.Body); err != nil {
+		return Message{}, false, err
+	}
+	if input.ParentID != "" {
+		input.ParentID, err = NormalizeConversationID(input.ParentID)
+		if err != nil {
+			return Message{}, false, InputError("parent_message_id must be a UUID")
+		}
 	}
 	input.ClientID = strings.ToLower(input.ClientID)
 	message, created, err := s.Store.CreateMessage(ctx, employeeID, id, input)
 	if err == nil && created && s.Publisher != nil {
-		s.Publisher.PublishMessageCreated(message)
+		s.Publisher.PublishMessageCreated(message.Shared())
 	}
 	return message, created, err
 }

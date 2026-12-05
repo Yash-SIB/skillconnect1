@@ -36,6 +36,7 @@ func (h messagingHandler) register(mux *http.ServeMux, verifier auth.Verifier) {
 	mux.Handle("GET /api/v1/conversations/{id}/members", protect(h.listMembers))
 	mux.Handle("GET /api/v1/conversations/{id}/messages", protect(h.listMessages))
 	mux.Handle("POST /api/v1/conversations/{id}/messages", protect(h.createMessage))
+	h.registerMessageActions(mux, protect)
 }
 
 func (h messagingHandler) listEmployees(w http.ResponseWriter, r *http.Request, employee string) {
