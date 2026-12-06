@@ -65,6 +65,24 @@ func (r Messaging) PublicProfile(ctx context.Context, actor, workspace, target, 
 	return
 }
 
+// DirectoryProfile shares only the identity and availability already visible in employee discovery.
+func (r Messaging) DirectoryProfile(ctx context.Context, actor, workspace, target string) (p service.PublicProfile, err error) {
+	err = r.profileTransaction(ctx, actor, workspace, false, func(tx pgx.Tx) error {
+		if err := authz.Require(ctx, tx, actor, "dm.discover_members", authz.Scope{Workspace: workspace}); err != nil {
+			return err
+		}
+		e := tx.QueryRow(ctx, `SELECT u.id::text,u.display_name,coalesce(p.availability,'active')
+			FROM workspace_members w JOIN users u ON w.user_id=u.id LEFT JOIN employee_profiles p ON p.user_id=u.id
+			WHERE w.workspace_id=$1 AND w.user_id=$2 AND rbac_can($2,$1,'dm.read')`,
+			workspace, target).Scan(&p.ID, &p.DisplayName, &p.Availability)
+		if errors.Is(e, pgx.ErrNoRows) {
+			return service.ErrNotFound
+		}
+		return e
+	})
+	return
+}
+
 func (r Messaging) ChangeProfile(ctx context.Context, actor, workspace string, change service.UpdateProfile, availability *string) (service.EmployeeProfile, []string, error) {
 	var p service.EmployeeProfile
 	var rooms []string

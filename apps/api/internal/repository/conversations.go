@@ -23,7 +23,13 @@ const conversationColumns = `c.id::text, c.workspace_id::text, c.kind,
 	AND (c.kind<>'dm' OR EXISTS (SELECT 1 FROM workspace_members w JOIN users u ON u.id=w.user_id
 		WHERE w.workspace_id=c.workspace_id
 		AND w.user_id=CASE WHEN c.dm_user_low=$1 THEN c.dm_user_high ELSE c.dm_user_low END
-		AND w.removed_at IS NULL AND NOT w.rbac_suspended AND u.disabled_at IS NULL))`
+		AND w.removed_at IS NULL AND NOT w.rbac_suspended AND u.disabled_at IS NULL)),
+	c.kind='channel' AND c.channel_visibility='public' AND c.archived_at IS NULL AND rbac_can($1,c.workspace_id,'channel.join',c.department_id,c.id)
+	AND NOT EXISTS (SELECT 1 FROM rbac_channel_roles p WHERE p.workspace_id=c.workspace_id AND p.channel_id=c.id),
+	CASE WHEN c.kind='channel' AND rbac_conversation_can($1,c.id,'channel.member.list') THEN (
+		SELECT count(*) FROM conversation_members member WHERE member.workspace_id=c.workspace_id
+		AND member.conversation_id=c.id AND member.left_at IS NULL AND rbac_conversation_can(member.user_id,c.id,'view')
+	) END`
 
 func (r Messaging) ListConversations(ctx context.Context, employeeID, workspaceID string) ([]service.Conversation, error) {
 	var result []service.Conversation
@@ -158,7 +164,7 @@ func (r Messaging) ListMembers(ctx context.Context, employeeID, conversationID s
 			return err
 		}
 		rows, err := tx.Query(ctx, `
-			SELECT u.id::text, u.display_name,rbac_badges(u.id,m.workspace_id),coalesce(p.availability,'active')
+			SELECT u.id::text, u.display_name,rbac_badges(u.id,m.workspace_id),coalesce(p.availability,'active'),NULL::text[]
 			FROM conversation_members m
 			JOIN workspace_members wm ON wm.workspace_id = m.workspace_id AND wm.user_id = m.user_id
 			JOIN users u ON u.id = m.user_id LEFT JOIN employee_profiles p ON p.user_id=u.id

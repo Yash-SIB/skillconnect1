@@ -7,3 +7,4 @@ CREATE TABLE employee_profiles (
     timezone text CHECK (length(timezone) BETWEEN 1 AND 100),
     notifications_paused_until timestamptz
 );
+

@@ -3,9 +3,9 @@ export type ConversationRequest = { workspace_id: string } & (
   | { kind: "channel"; name: string; visibility: ChannelVisibility; description?: string; department_id?: string }
   | { kind: "dm"; peer_id: string }
 );
-export type ApiConversation = ConversationRequest & { id: string; created_at: string; can_forward_to?: boolean };
+export type ApiConversation = ConversationRequest & { id: string; created_at: string; can_forward_to?: boolean; can_join?: boolean; member_count?: number };
 export type MemberRoleBadge = { name: string; color: string };
-export type ApiMember = { id: string; display_name: string; roles?: MemberRoleBadge[]; availability?: "active" | "away" };
+export type ApiMember = { id: string; display_name: string; roles?: MemberRoleBadge[]; availability?: "active" | "away"; departments?: string[] };
 export type ApiMessage = {
   id: string;
   conversation_id: string;
@@ -27,7 +27,7 @@ export type PersonalKind = "saved" | "reminder" | "todo" | "muted";
 export type PersonalInput = { title?: string; due_at?: string; completed?: boolean };
 export type PersonalItem = PersonalInput & {
   id: string; kind: PersonalKind; message_id: string; conversation_id: string;
-  available: boolean; created_at: string; updated_at: string;
+  available: boolean; created_at: string; updated_at: string; preview?: string; sender?: string;
 };
 export type UnreadMarker = { conversation_id: string; message_id: string; version: string };
 export type HistoryQuery = { limit?: number; cursor?: string };

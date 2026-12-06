@@ -29,13 +29,14 @@ function timestamp(value: unknown): value is string {
 
 function conversation(value: unknown): value is ApiConversation {
   if (!record(value) || typeof value.id !== "string" || typeof value.workspace_id !== "string" || !timestamp(value.created_at)) return false;
+  if ((value.can_join !== undefined && typeof value.can_join !== "boolean") || (value.member_count !== undefined && (!Number.isSafeInteger(value.member_count) || Number(value.member_count) < 0))) return false;
   if (value.kind === "dm") return typeof value.peer_id === "string";
   return value.kind === "channel" && typeof value.name === "string" &&
     (value.description === undefined || typeof value.description === "string") && (value.visibility === "public" || value.visibility === "private");
 }
 
 function member(value: unknown): value is ApiMember {
-  return record(value) && typeof value.id === "string" && typeof value.display_name === "string" && (value.availability === undefined || value.availability === "active" || value.availability === "away") && (value.roles === undefined || (Array.isArray(value.roles) &&
+  return record(value) && typeof value.id === "string" && typeof value.display_name === "string" && (value.availability === undefined || value.availability === "active" || value.availability === "away") && (value.departments === undefined || Array.isArray(value.departments) && value.departments.every(department => typeof department === "string")) && (value.roles === undefined || (Array.isArray(value.roles) &&
     value.roles.every(role => record(role) && typeof role.name === "string" && typeof role.color === "string" && /^#[0-9a-f]{6}$/i.test(role.color))));
 }
 

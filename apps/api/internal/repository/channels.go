@@ -73,7 +73,7 @@ func (r Messaging) ChannelSettings(ctx context.Context, employee, channel string
 		if !access.admin {
 			return nil
 		}
-		rows, err := tx.Query(ctx, `SELECT u.id::text,u.display_name,rbac_badges(u.id,w.workspace_id),'' FROM workspace_members w JOIN users u ON u.id=w.user_id
+		rows, err := tx.Query(ctx, `SELECT u.id::text,u.display_name,rbac_badges(u.id,w.workspace_id),'',NULL::text[] FROM workspace_members w JOIN users u ON u.id=w.user_id
           WHERE w.workspace_id=$1 AND w.removed_at IS NULL AND u.disabled_at IS NULL
           AND EXISTS (SELECT 1 FROM conversations c WHERE c.id=$2 AND rbac_eligible(u.id,$1,c.department_id,$2) AND rbac_can(u.id,$1,'channel.view',c.department_id,$2))
           AND NOT EXISTS (SELECT 1 FROM conversation_members m WHERE m.workspace_id=$1 AND m.conversation_id=$2

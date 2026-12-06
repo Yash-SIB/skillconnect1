@@ -47,6 +47,8 @@ type PersonalItem struct {
 	Available      bool       `json:"available"`
 	CreatedAt      time.Time  `json:"created_at"`
 	UpdatedAt      time.Time  `json:"updated_at"`
+	Preview        string     `json:"preview,omitempty"`
+	Sender         string     `json:"sender,omitempty"`
 }
 
 type UnreadMarker struct {

@@ -73,6 +73,21 @@ Forwarding copies a text snapshot and server-derived sender attribution. It requ
 
 Errors use the shape `{"error":{"code":"not_found","message":"Resource not found"}}`. Statuses include 400 for validation, 401 for invalid or missing authentication, 403 for an unavailable workspace membership or inactive DM peer on send, 404 for a missing or inaccessible conversation or DM peer on creation, 409 for conflicts, 413 for an oversized body, and 415 for an unsupported content type. 500 and 503 return generic messages.
 
+## Workspace navigation
+
+These routes require an authenticated employee and an active `workspace_id` membership.
+
+| Route | Behavior |
+| --- | --- |
+| `GET /api/v1/me/starred` | Ordered array of viewable starred conversation UUIDs for the authenticated employee |
+| `PUT /api/v1/me/starred/{conversation}` | Adds a star to an authorized channel or DM and returns 204 |
+| `DELETE /api/v1/me/starred/{conversation}` | Removes the employee's star and returns 204 |
+| `DELETE /api/v1/message-personal/saved` | Clears the employee's Saved entries in this workspace and returns 204 |
+| `POST /api/v1/message-personal/{saved}/move-to-todo` | Atomically moves an accessible owned Saved entry to To-dos and returns 204. Existing to-do values are preserved |
+| `GET /api/v1/employees/{id}/profile` | Minimal identity and availability under the same discovery policy as `GET /api/v1/employees` |
+
+Personal lists may include a capped text `preview` and `sender` for accessible Saved and To-do entries. Both fields are absent for inaccessible sources. Employee discovery may include availability and authorized department names. Channel responses include `member_count` where member listing is permitted. Public discovery may include `can_join` when joining is allowed. Updates reuse owner-scoped `message.personal_changed` and `conversation.changed` socket invalidations. See [sidebar verification](sidebar-directories.md).
+
 ## Employee profile and notifications
 
 All routes require an authenticated employee and active membership in `workspace_id`. Existing same-origin session and write-origin protections still apply.

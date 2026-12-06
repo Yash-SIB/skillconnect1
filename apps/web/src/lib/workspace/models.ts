@@ -1,7 +1,7 @@
 import type { MemberRoleBadge } from "../api/models.ts";
 
-export type Person = { id: string; name: string; initials: string; color: string; online?: boolean; availability?: "active" | "away"; roles?: MemberRoleBadge[] };
-export type Conversation = { id: string; name: string; description: string; person?: Person; private?: boolean; canForwardTo?: boolean };
+export type Person = { id: string; name: string; initials: string; color: string; online?: boolean; availability?: "active" | "away"; departments?: string[]; roles?: MemberRoleBadge[] };
+export type Conversation = { id: string; name: string; description: string; person?: Person; private?: boolean; canForwardTo?: boolean; memberCount?: number };
 export type Message = { id: string; author: Person; text: string; time: string; createdAt?: string; parentId?: string; forwardedAuthor?: string; edited?: boolean; deleted?: boolean; attachments?: string[] };
 
 export const setupTasks = {
