@@ -15,7 +15,7 @@ import { Avatar } from "./ui";
 import { Modal } from "./dialogs";
 import { WorkspaceStatus } from "./workspace-status";
 
-export type ProfileTarget = { id: string; conversation: string };
+export type ProfileTarget = { id: string; conversation?: string };
 
 export function ProfileDetails({ fields }: { fields: [string, string][] }) {
   return <dl className="employee-details">{fields.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value || "Not provided"}</dd></div>)}</dl>;
@@ -43,7 +43,8 @@ export function EmployeeProfilePanel({ own, target, api, revision, now, close, e
   useEffect(() => {
     if (!target) return;
     const request = new AbortController();
-    api.member(target.id, target.conversation, request.signal).then(value => {
+    const load = target.conversation ? api.member(target.id, target.conversation, request.signal) : api.directoryMember(target.id, request.signal);
+    load.then(value => {
       if (!request.signal.aborted) setPublic({ key: requestKey, value });
     }, error => {
       if (!request.signal.aborted) { setPublic({ key: requestKey, error }); onError(error); }

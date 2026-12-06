@@ -9,6 +9,8 @@ const personal = (value: unknown): value is PersonalItem =>
   ["saved", "reminder", "todo", "muted"].includes(value.kind) && typeof value.available === "boolean" &&
   (value.available ? isSocketId(value.message_id) && isSocketId(value.conversation_id) : value.message_id === "" && value.conversation_id === "") &&
   typeof value.title === "string" && typeof value.completed === "boolean" &&
+  (value.preview === undefined || value.available && typeof value.preview === "string") &&
+  (value.sender === undefined || value.available && typeof value.sender === "string") &&
   typeof value.created_at === "string" && typeof value.updated_at === "string" &&
   (value.due_at === undefined || (typeof value.due_at === "string" && Number.isFinite(Date.parse(value.due_at))));
 const marker = (value: unknown): value is UnreadMarker => record(value) &&
@@ -37,6 +39,9 @@ export function createMessageActions(workspace: string, { request } = createMess
     setPersonal: (conversation: string, id: string, kind: PersonalKind, input?: PersonalInput) =>
       request(base(conversation, id) + "/personal/" + kind, noContent, undefined, input, input ? "PUT" : "DELETE"),
     removePersonal: (id: string) => request(scoped("message-personal/" + encodeURIComponent(id)), noContent, undefined, undefined, "DELETE"),
+    clearSaved: () => request(scoped("message-personal/saved"), noContent, undefined, undefined, "DELETE"),
+    moveSaved: (id: string) => request(scoped("message-personal/" + encodeURIComponent(id) + "/move-to-todo"),
+      noContent, undefined, undefined, "POST"),
     unread: (signal?: AbortSignal) => request(scoped("message-unread"), list(marker), signal),
     markUnread: (conversation: string, id: string, version?: string) => request(
       base(conversation, id) + "/unread" + (version ? "?" + new URLSearchParams({ version }) : ""), noContent, undefined,

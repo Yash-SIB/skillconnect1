@@ -38,8 +38,8 @@ func TestPostgresMigrations(t *testing.T) {
 			})
 		}
 		wg.Wait()
-		if got := <-counts + <-counts; got != 8 {
-			t.Fatalf("applied %d migrations, want 8", got)
+		if got := <-counts + <-counts; got != 9 {
+			t.Fatalf("applied %d migrations, want 9", got)
 		}
 		if count, err := Apply(ctx, pool); count != 0 || err != nil {
 			t.Fatalf("rerun applied %d migrations: %v", count, err)

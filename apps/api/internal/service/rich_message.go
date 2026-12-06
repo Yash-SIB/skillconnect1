@@ -159,6 +159,39 @@ func MessageMentions(body string) []MessageMention {
 	return result
 }
 
+// PersonalMessagePreview flattens formatted content for private personal lists.
+func PersonalMessagePreview(body string) string {
+	if root, ok := parseRichMessage(body); ok {
+		var text strings.Builder
+		var appendText func(richNode)
+		appendText = func(node richNode) {
+			switch node.Type {
+			case "text":
+				text.WriteString(node.Text)
+			case "mention":
+				text.WriteString("@" + stringAttr(node.Attrs, "label"))
+			case "snippet":
+				text.WriteString(stringAttr(node.Attrs, "title") + " " + stringAttr(node.Attrs, "code"))
+			case "hardBreak", "horizontalRule":
+				text.WriteByte(' ')
+			}
+			for _, child := range node.Content {
+				appendText(child)
+			}
+			if node.Type == "paragraph" || node.Type == "codeBlock" {
+				text.WriteByte(' ')
+			}
+		}
+		appendText(root)
+		body = text.String()
+	}
+	preview := []rune(strings.Join(strings.Fields(body), " "))
+	if len(preview) > 320 {
+		return string(preview[:319]) + "…"
+	}
+	return string(preview)
+}
+
 // Forwarding preserves formatting while omitting structured source member references.
 func ForwardMessageBody(body string) (string, error) {
 	n, ok := parseRichMessage(body)

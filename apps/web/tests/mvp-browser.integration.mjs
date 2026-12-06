@@ -8,6 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { verifyAdministration, verifyAdminRevocation, verifyNoAdmin } from "./admin-ui.integration.mjs";
 import { verifyMessageActions } from "./message-actions.integration.mjs";
 import { verifyEmployeeProfile } from "./employee-profile.integration.mjs";
+import { verifySidebarDirectories } from "./sidebar-directories.integration.mjs";
 import { verifyRichComposer } from "./rich-composer.integration.mjs";
 
 const origin = process.env.MVP_TEST_ORIGIN ?? "http://127.0.0.1:8080";
@@ -24,9 +25,10 @@ assert.ok(binary && keys.every((key) => /^[A-Za-z0-9_-]{43}$/.test(key)));
 assert.equal(db.hostname, "127.0.0.1");
 const adminOnly = process.env.MVP_TEST_ADMIN_UI === "true";
 const profileOnly = process.env.MVP_TEST_EMPLOYEE_PROFILE === "true";
+const sidebarOnly = process.env.MVP_TEST_SIDEBAR_DIRECTORIES === "true";
 const messageActionsOnly = process.env.MVP_TEST_MESSAGE_ACTIONS === "true";
-assert.equal(db.pathname, adminOnly || messageActionsOnly || profileOnly ? "/skillconnect_rbac_test" : "/skillconnect_mvp");
-if (adminOnly || messageActionsOnly || profileOnly) assert.ok(process.env.MVP_TEST_ORIGIN && new URL(origin).port !== "8080", "use a separate test gateway port");
+assert.equal(db.pathname, adminOnly || messageActionsOnly || profileOnly || sidebarOnly ? "/skillconnect_rbac_test" : "/skillconnect_mvp");
+if (adminOnly || messageActionsOnly || profileOnly || sidebarOnly) assert.ok(process.env.MVP_TEST_ORIGIN && new URL(origin).port !== "8080", "use a separate test gateway port");
 
 const children = [];
 async function until(check, label) {
@@ -172,7 +174,7 @@ async function login(browser, account, key, retry = true, selectGeneral = true) 
 }
 async function fillEditor(browser, selector, body) {
   await browser.call("Page.bringToFront");
-  await browser.run("(() => {const field=document.querySelector(" + JSON.stringify(selector) + "); field.focus();if(field instanceof HTMLInputElement||field instanceof HTMLTextAreaElement)field.select();else getSelection().selectAllChildren(field);return true;})()");
+  await until(() => browser.run("(() => {const field=document.querySelector(" + JSON.stringify(selector) + "); if(!field||!field.getClientRects().length||field.matches(':disabled,[contenteditable=false]'))return false; field.focus();if(field instanceof HTMLInputElement||field instanceof HTMLTextAreaElement)field.select();else getSelection().selectAllChildren(field);return document.activeElement===field;})()"), "editable field " + selector);
   await browser.call("Input.insertText", { text: body });
 }
 async function send(browser, body, enter = false) {
@@ -205,7 +207,7 @@ function membership(value) {
 
 let a, b, c, secondSession;
 async function runScenarios() {
-  if (messageActionsOnly || profileOnly) {
+  if (messageActionsOnly || profileOnly || sidebarOnly) {
     assert.ok(thirdKey, "configure the third fixture employee");
     a = await browser(binary);
     b = await browser(edgeBinary ?? binary);
@@ -213,6 +215,7 @@ async function runScenarios() {
     await login(a, "employee-a", keys[0]);
     await login(b, "employee-b", keys[1]);
     await login(c, "employee-c", thirdKey, true, false);
+    if (sidebarOnly) await verifySidebarDirectories(a, b, until, choose, send, fillEditor);
     if (profileOnly) {
       secondSession = await browser(binary);
       await login(secondSession, "employee-a", keys[0]);

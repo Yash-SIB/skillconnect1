@@ -40,6 +40,8 @@ export function createProfileClient(workspace: string, fetcher?: typeof fetch) {
   return {
     own: (signal?: AbortSignal) => request(path("me/profile"), employeeProfile, signal),
     update: (input: ProfileUpdate) => request(path("me/profile"), employeeProfile, undefined, input, "PATCH"),
+    directoryMember: (id: string, signal: AbortSignal) =>
+      request(path("employees/" + encodeURIComponent(id) + "/profile"), publicProfile, signal),
     member: (id: string, conversation: string, signal: AbortSignal) =>
       request(path("members/" + encodeURIComponent(id) + "/profile", { conversation_id: conversation }), publicProfile, signal),
     availability: (availability: Availability) => request(path("me/availability"), employeeProfile, undefined, { availability }, "PUT"),

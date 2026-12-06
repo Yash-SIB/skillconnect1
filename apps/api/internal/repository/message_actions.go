@@ -208,17 +208,22 @@ func (r Messaging) ListPersonal(ctx context.Context, employee, workspace string)
 			return err
 		}
 		rows, err := tx.Query(ctx, `WITH items AS MATERIALIZED (
-			SELECT p.*,m.deleted_at IS NULL AND rbac_conversation_can($1,p.conversation_id,'read') AS available
+			SELECT p.*,m.body,m.sender_id,m.deleted_at IS NULL AND rbac_conversation_can($1,p.conversation_id,'read') AS available
 			FROM personal_message_items p JOIN messages m ON m.id=p.message_id
 			WHERE p.user_id=$1 AND p.workspace_id=$2)
-			SELECT id::text,kind,CASE WHEN available THEN message_id::text ELSE '' END,
+			SELECT items.id::text,kind,CASE WHEN available THEN message_id::text ELSE '' END,
 				CASE WHEN available THEN conversation_id::text ELSE '' END,
-				CASE WHEN available THEN title ELSE '' END,due_at,completed,available,created_at,updated_at
-			FROM items ORDER BY CASE WHEN kind='reminder' THEN due_at END NULLS LAST,updated_at DESC,id`, employee, workspace)
+				CASE WHEN available THEN title ELSE '' END,due_at,completed,available,items.created_at,updated_at,
+				CASE WHEN available AND kind IN ('saved','todo') THEN body ELSE '' END,
+				CASE WHEN available AND kind IN ('saved','todo') THEN u.display_name ELSE '' END
+			FROM items JOIN users u ON u.id=items.sender_id ORDER BY CASE WHEN kind='reminder' THEN due_at END NULLS LAST,updated_at DESC,items.id`, employee, workspace)
 		if err != nil {
 			return err
 		}
 		result, err = pgx.CollectRows(rows, pgx.RowToStructByPos[service.PersonalItem])
+		for i := range result {
+			result[i].Preview = service.PersonalMessagePreview(result[i].Preview)
+		}
 		return err
 	})
 	return result, err

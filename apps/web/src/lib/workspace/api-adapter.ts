@@ -1,3 +1,4 @@
+import { isSocketId } from "../api/events.ts";
 import { createMessageActions } from "../api/message-actions.ts";
 import { createMessagingClient } from "../api/client.ts";
 import type { ApiConversation, ApiMember, ApiMessage, ChannelVisibility, HistoryQuery, SendMessageRequest } from "../api/models.ts";
@@ -7,7 +8,7 @@ type CreateConversation = { kind: "channel"; name: string; visibility: ChannelVi
 
 export function displayMember(member: ApiMember): Person {
   const initials = member.display_name.trim().split(/\s+/).slice(0, 2).map((word) => Array.from(word)[0]).join("").toUpperCase();
-  return { id: member.id, name: member.display_name, initials: initials || "?", color: "violet", roles:member.roles, ...(member.availability ? { availability: member.availability } : {}) };
+  return { id: member.id, name: member.display_name, initials: initials || "?", color: "violet", roles:member.roles, ...(member.departments ? { departments: member.departments } : {}), ...(member.availability ? { availability: member.availability } : {}) };
 }
 
 function unknownPerson(id: string, name: string): Person {
@@ -16,7 +17,7 @@ function unknownPerson(id: string, name: string): Person {
 
 export function displayConversation(item: ApiConversation, members?: ReadonlyMap<string, Person>): Conversation {
   if (item.kind === "channel") {
-    return { id: item.id, name: item.name, description: item.description ?? "", private: item.visibility === "private", canForwardTo: item.can_forward_to === true };
+    return { id: item.id, name: item.name, description: item.description ?? "", private: item.visibility === "private", memberCount: item.member_count, canForwardTo: item.can_forward_to === true };
   }
   const person = members?.get(item.peer_id) ?? unknownPerson(item.peer_id, "Direct message");
   return { id: item.id, name: person.name, description: "", person, canForwardTo: item.can_forward_to === true };
@@ -37,7 +38,12 @@ export function displayMessage(item: ApiMessage, members: ReadonlyMap<string, Pe
 }
 
 export function createApiWorkspace(workspaceId: string, client = createMessagingClient()) {
+  const query = "?" + new URLSearchParams({ workspace_id: workspaceId });
   return {
+    starred: (signal?: AbortSignal) => client.request("/api/v1/me/starred" + query,
+      (value): value is string[] => Array.isArray(value) && value.every(isSocketId), signal),
+    setStar: (id: string, starred: boolean) => client.request("/api/v1/me/starred/" + encodeURIComponent(id) + query,
+      (value): value is undefined => value === undefined, undefined, undefined, starred ? "PUT" : "DELETE"),
     actions: createMessageActions(workspaceId, client),
     async employees(term: string, signal?: AbortSignal) {
       return (await client.employees(workspaceId, term, signal)).map(displayMember);

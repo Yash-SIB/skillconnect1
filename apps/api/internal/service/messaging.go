@@ -32,6 +32,8 @@ type Conversation struct {
 	Description  string    `json:"description,omitempty"`
 	CreatedAt    time.Time `json:"created_at"`
 	CanForwardTo bool      `json:"can_forward_to,omitempty"`
+	CanJoin      bool      `json:"can_join,omitempty"`
+	MemberCount  *int      `json:"member_count,omitempty"`
 }
 
 type ConversationInput struct {
@@ -54,6 +56,7 @@ type Member struct {
 	DisplayName  string      `json:"display_name"`
 	Roles        []RoleBadge `json:"roles,omitempty"`
 	Availability string      `json:"availability,omitempty"`
+	Departments  []string    `json:"departments,omitempty"`
 }
 
 type Message struct {

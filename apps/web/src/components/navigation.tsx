@@ -1,3 +1,16 @@
+import { HugeiconsIcon } from "@hugeicons/react";
+import ArrowRight01Icon from "@hugeicons/core-free-icons/ArrowRight01Icon";
+import RefreshIcon from "@hugeicons/core-free-icons/RefreshIcon";
+import Search01Icon from "@hugeicons/core-free-icons/Search01Icon";
+import Bookmark02Icon from "@hugeicons/core-free-icons/Bookmark02Icon";
+import Chatting01Icon from "@hugeicons/core-free-icons/Chatting01Icon";
+import GridViewIcon from "@hugeicons/core-free-icons/GridViewIcon";
+import HashtagIcon from "@hugeicons/core-free-icons/HashtagIcon";
+import LockPasswordIcon from "@hugeicons/core-free-icons/LockPasswordIcon";
+import PlusSignIcon from "@hugeicons/core-free-icons/PlusSignIcon";
+import StarIcon from "@hugeicons/core-free-icons/StarIcon";
+import Task01Icon from "@hugeicons/core-free-icons/Task01Icon";
+import UserMultiple02Icon from "@hugeicons/core-free-icons/UserMultiple02Icon";
 import { useId, useState, type ReactNode } from "react";
 import { setupTasks, type Conversation, type Panel, type Person, type Task } from "@/lib/workspace/models";
 import { appIds, AppIcon, demoApps } from "./apps";
@@ -59,12 +72,12 @@ export function NavigationRail({ profile, open, home, sidebar, administration, e
   );
 }
 
-function Section({ title, icon, action, actionLabel, children, collapsible }: { title: string; icon: IconName; action?: () => void; actionLabel?: string; collapsible?: boolean; children: React.ReactNode }) {
+function Section({ title, icon, action, actionLabel, children, collapsible, sectionIcon }: { title: string; icon: IconName; action?: () => void; actionLabel?: string; collapsible?: boolean; sectionIcon?: React.ComponentProps<typeof HugeiconsIcon>["icon"]; children: React.ReactNode }) {
   if (collapsible) return <div className="side-group-container"><details className="side-section side-group" open>
-    <summary><Icon name={icon} /><span>{title}</span><Icon name="chevron" className="side-group-chevron" /></summary>
-    {children}
+    <summary>{sectionIcon ? <HugeiconsIcon icon={sectionIcon} size={17} aria-hidden /> : <Icon name={icon} />}<span>{title}</span><HugeiconsIcon icon={ArrowRight01Icon} className="side-group-chevron" size={15} aria-hidden /></summary>
+    <div className="side-group-items">{children}</div>
   </details>
-    {action && actionLabel && <IconButton icon="plus" className="side-group-action" label={actionLabel} onClick={action} />}
+    {action && actionLabel && <button type="button" className="icon-button side-group-action" title={actionLabel} aria-label={actionLabel} onClick={action}><HugeiconsIcon icon={PlusSignIcon} size={16} aria-hidden /></button>}
   </div>;
   return (
     <section className="side-section">
@@ -74,13 +87,14 @@ function Section({ title, icon, action, actionLabel, children, collapsible }: { 
   );
 }
 
-function ConversationRow({ conversation, active, choose, presence, meeting, unread }: { conversation: Conversation; active: boolean; presence: boolean; meeting?: boolean; unread?: boolean; choose: (id: string) => void }) {
+function ConversationRow({ conversation, active, choose, presence, meeting, unread, starred }: { conversation: Conversation; active: boolean; presence: boolean; meeting?: boolean; unread?: boolean; starred?: boolean; choose: (id: string) => void }) {
   return (
-    <button type="button" className={`side-row conversation-row ${active ? "selected" : ""}`} aria-current={active ? "page" : undefined} onClick={() => choose(conversation.id)}>
-      {conversation.person ? <Avatar person={conversation.person} status={presence} /> : <Icon name={conversation.private ? "lock" : "hash"} />}
-      <span>{conversation.name}</span>
+    <button type="button" className={`side-row conversation-row ${active ? "selected" : ""}`} aria-current={active ? "page" : undefined} data-unread={unread || undefined} onClick={() => choose(conversation.id)}>
+      {conversation.person ? <Avatar person={conversation.person} status={presence} /> : presence ? <Icon name={conversation.private ? "lock" : "hash"} /> : <HugeiconsIcon icon={conversation.private ? LockPasswordIcon : HashtagIcon} size={17} aria-hidden />}
+      <span className="side-conversation-name">{conversation.name}</span>
       {unread && <span className="side-unread"><span className="sr-only"> Unread</span></span>}
       {meeting && <span className="sidebar-meeting" title="Meeting in progress"><Icon name="video" /><span className="sr-only">Meeting in progress</span></span>}
+      {starred && <HugeiconsIcon icon={StarIcon} className="sidebar-star-mark" size={14} aria-hidden />}
     </button>
   );
 }
@@ -111,16 +125,27 @@ export function SetupChecklist({ done, open, focusComposer }: { done: Task[]; op
   );
 }
 
-export function WorkspaceSidebar({ conversations, activeId, choose, open, done, focusComposer, mobileOpen, closeMobile, closeButtonRef, homeId, live, hidden, ready, channelActions, newDirectMessage, unread }: {
+export type WorkspaceTool = "saved" | "todo" | "directories" | "apps";
+const workspaceLinks = [
+  { id: "saved", label: "Saved", icon: Bookmark02Icon },
+  { id: "todo", label: "To-dos", icon: Task01Icon },
+  { id: "directories", label: "Directories", icon: UserMultiple02Icon },
+] as const;
+
+export function WorkspaceSidebar({ conversations, activeId, choose, open, done, focusComposer, mobileOpen, closeMobile, closeButtonRef, homeId, live, hidden, ready, channelActions, newDirectMessage, unread, starred, starError, retryStars, liveTools }: {
   conversations: Conversation[]; activeId: string; choose: (id: string) => void; open?: OpenPanel; done?: Task[];
   focusComposer?: () => void; mobileOpen: boolean; closeMobile: () => void; closeButtonRef: React.Ref<HTMLButtonElement>; homeId?: string; live?: boolean; hidden?: boolean; ready?: boolean;
   newDirectMessage?: () => void;
   unread?: ReadonlySet<string>;
+  starred?: Conversation[];
+  starError?: string;
+  retryStars?: () => void;
+  liveTools?: { active?: WorkspaceTool; select: (tool: WorkspaceTool) => void };
   channelActions?: { create?: () => void; browse?: () => void; inProgress: string[] };
 }) {
   const channels = conversations.filter(conversation => !conversation.person);
   const directMessages = conversations.filter(conversation => conversation.person);
-  const renderRow = (conversation: Conversation) => <ConversationRow key={conversation.id} conversation={conversation} active={conversation.id === activeId} choose={choose} presence={!live} unread={unread?.has(conversation.id)} meeting={channelActions?.inProgress.includes(conversation.id)} />;
+  const renderRow = (conversation: Conversation, starred = false) => <ConversationRow key={conversation.id} conversation={conversation} active={conversation.id === activeId} choose={choose} presence={!live} starred={starred} unread={unread?.has(conversation.id)} meeting={channelActions?.inProgress.includes(conversation.id)} />;
   return (
     <aside className={`sidebar ${mobileOpen ? "sidebar-open" : ""}`} id="workspace-sidebar" hidden={hidden} aria-label="Workspace navigation" onKeyDown={(event) => {
       if (mobileOpen && event.key === "Escape") closeMobile();
@@ -131,18 +156,31 @@ export function WorkspaceSidebar({ conversations, activeId, choose, open, done, 
         {open && <IconButton icon="pen" label="New direct message" className="desktop-compose" onClick={() => open("dm")} />}
         <IconButton ref={closeButtonRef} icon="close" label="Close navigation" className="mobile-close" onClick={closeMobile} />
       </div>
-      <nav className="sidebar-scroll" aria-label={open ? "Channels, direct messages, and apps" : "Channels and direct messages"}>
-        <Section title="Channels" icon="hash" collapsible={live} action={open && (() => open("channel"))} actionLabel="Create channel">
-          {channels.map(renderRow)}
+      <nav className={live ? "sidebar-scroll live-sidebar-scroll" : "sidebar-scroll"} aria-label="Workspace sections" tabIndex={live ? 0 : undefined}>
+        {liveTools && <>
+          <div className="workspace-shortcuts">{workspaceLinks.map(({ id, label, icon }) => <button key={id} type="button"
+            className="side-row workspace-shortcut" aria-current={liveTools.active === id ? "page" : undefined} onClick={() => liveTools.select(id)}>
+            <HugeiconsIcon icon={icon} size={18} aria-hidden />{label}
+          </button>)}</div>
+          <hr className="workspace-sidebar-divider" />
+          <Section title="Starred" icon="star" sectionIcon={StarIcon} collapsible>
+            {starError && <div className="sidebar-star-state" role="alert">{starError} <button type="button" className="workspace-action" onClick={retryStars}><HugeiconsIcon icon={RefreshIcon} size={14} aria-hidden />Retry</button></div>}
+            {starred && ready ? starred.length ? starred.map(conversation => renderRow(conversation, true))
+              : !starError && <div className="sidebar-star-state"><HugeiconsIcon icon={StarIcon} size={18} aria-hidden /><div><strong>No starred conversations</strong><p>Star a channel or DM to keep it here.</p></div></div>
+              : !starError && <div className="sidebar-star-loading" role="status" aria-label="Loading starred conversations"><i /><i /></div>}
+          </Section>
+        </>}
+        <Section title="Channels" icon="hash" sectionIcon={live ? HashtagIcon : undefined} collapsible={live} action={open && (() => open("channel"))} actionLabel="Create channel">
+          {channels.map(conversation => renderRow(conversation))}
           {live && ready && !channels.length && <p className="side-empty">No channels</p>}
           {channelActions && <>
-            {channelActions.create && <button type="button" className="side-row side-action" onClick={channelActions.create}><Icon name="plus" />Create channel</button>}
-            {channelActions.browse && <button type="button" className="side-row side-action" onClick={channelActions.browse}><Icon name="search" />Browse public channels</button>}
+            {channelActions.create && <button type="button" className="side-row side-action" onClick={channelActions.create}><HugeiconsIcon icon={PlusSignIcon} size={16} aria-hidden /><span className="side-conversation-name">Create channel</span></button>}
+            {channelActions.browse && <button type="button" className="side-row side-action" onClick={channelActions.browse}><HugeiconsIcon icon={Search01Icon} size={16} aria-hidden /><span className="side-conversation-name">Browse public channels</span></button>}
           </>}
           {open && <button type="button" className="side-row side-action" onClick={() => open("channel")}><Icon name="plus" />Add channel</button>}
         </Section>
-        <Section title="Direct messages" icon="users" collapsible={live} action={newDirectMessage} actionLabel="New direct message">
-          {directMessages.map(renderRow)}
+        <Section title="Direct messages" icon="users" sectionIcon={live ? Chatting01Icon : undefined} collapsible={live} action={newDirectMessage} actionLabel="New direct message">
+          {directMessages.map(conversation => renderRow(conversation))}
           {live && ready && !directMessages.length && <p className="side-empty">No direct messages</p>}
           {open && <>
             <button type="button" className="side-row side-action" onClick={() => open("dm")}><Icon name="plus" />New direct message</button>
@@ -154,6 +192,11 @@ export function WorkspaceSidebar({ conversations, activeId, choose, open, done, 
             <button key={app} type="button" className="side-row" aria-haspopup="dialog" onClick={() => open(app)}><AppIcon app={app} />{demoApps[app].name}</button>
           ))}
           <button type="button" className="side-row side-action" aria-haspopup="dialog" onClick={() => open("apps")}><Icon name="plus" />Connect apps</button>
+        </Section>}
+        {liveTools && <Section title="Apps" icon="grid" sectionIcon={GridViewIcon} collapsible>
+          <button type="button" className="side-row side-action" aria-current={liveTools.active === "apps" ? "page" : undefined} onClick={() => liveTools.select("apps")}>
+            <HugeiconsIcon icon={PlusSignIcon} size={17} aria-hidden /><span className="side-conversation-name">Connect apps</span>
+          </button>
         </Section>}
         {homeId && <button className="mobile-home side-row" type="button" onClick={() => choose(homeId)}><Icon name="home" />Workspace home</button>}
       </nav>
