@@ -10,6 +10,7 @@ import { verifyMessageActions } from "./message-actions.integration.mjs";
 import { verifyEmployeeProfile } from "./employee-profile.integration.mjs";
 import { verifySidebarDirectories } from "./sidebar-directories.integration.mjs";
 import { verifyRichComposer } from "./rich-composer.integration.mjs";
+import { verifyNotificationInbox } from "./notification-inbox.integration.mjs";
 
 const origin = process.env.MVP_TEST_ORIGIN ?? "http://127.0.0.1:8080";
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
@@ -60,6 +61,8 @@ async function browser(executable) {
   let duplicateKeyWarnings = 0;
   let clientErrors = 0;
   let failingMethod;
+  let holdingRequest = false;
+  const heldRequests = new Set();
   let ownProfilePatches = 0;
   socket.onmessage = ({ data }) => {
     const response = JSON.parse(data);
@@ -68,7 +71,9 @@ async function browser(executable) {
     if (request?.method === "PATCH" && new URL(request.url).pathname === "/api/v1/me/profile") ownProfilePatches++;
     if (response.method === "Fetch.requestPaused") {
       const { requestId, request } = response.params;
-      if (request.method !== failingMethod) {
+      if (holdingRequest && request.method === "GET") {
+        heldRequests.add(requestId);
+      } else if (request.method !== failingMethod) {
         void call("Fetch.continueRequest", { requestId });
       } else {
         failingMethod = undefined;
@@ -131,7 +136,18 @@ async function browser(executable) {
     failingMethod = method;
     await call("Fetch.enable", { patterns: [{ urlPattern, requestStage: "Request" }] });
   }
-  return { run, go, shows, click, call, failNextRequest, ownProfilePatches: () => ownProfilePatches, callSignals: () => callSignals, meetingSignals: () => meetingSignals, duplicateKeyWarnings: () => duplicateKeyWarnings, clientErrors: () => clientErrors, close: () => socket.close() };
+  async function holdRequests(urlPattern) {
+    holdingRequest = true;
+    await call("Fetch.enable", { patterns: [{ urlPattern, requestStage: "Request" }] });
+  }
+  async function resumeRequests() {
+    holdingRequest = false;
+    await Promise.allSettled([...heldRequests].map(requestId => call("Fetch.continueRequest", { requestId })));
+    heldRequests.clear();
+    await call("Fetch.disable");
+  }
+  return { run, go, shows, click, call, failNextRequest, holdRequests, resumeRequests,
+    hasHeldRequest: () => heldRequests.size > 0, ownProfilePatches: () => ownProfilePatches, callSignals: () => callSignals, meetingSignals: () => meetingSignals, duplicateKeyWarnings: () => duplicateKeyWarnings, clientErrors: () => clientErrors, close: () => socket.close() };
 }
 
 async function choose(browser) {
@@ -184,11 +200,36 @@ async function send(browser, body, enter = false) {
   if (enter) await browser.run("document.querySelector('.composer .tiptap').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))");
   else await browser.run("document.querySelector('button[aria-label=\"Send message\"]').click(); true");
 }
-async function takeScreenshot(browser, name) {
+async function retiredMeetingAdmission(browser, socketField) {
+  // LiveKit may open the transport before returning its admission decision.
+  // Inspect the signal response without returning the socket URL or token.
+  return browser.run("(" + (field => new Promise(resolve => {
+    const ws = new WebSocket(window[field]);
+    ws.binaryType = "arraybuffer";
+    const finish = result => { clearTimeout(timer); resolve(result); ws.close(); };
+    const timer = setTimeout(() => finish("unresolved"), 4000);
+    ws.onerror = () => finish("denied");
+    ws.onclose = () => finish("denied");
+    ws.onmessage = ({ data }) => {
+      if (typeof data === "string") {
+        const response = JSON.parse(data);
+        if (response.join) finish("admitted");
+        else if (response.leave) finish("denied");
+      } else {
+        // LiveKit SignalResponse encodes JoinResponse as field 1 and LeaveRequest as field 8.
+        const tag = new Uint8Array(data)[0];
+        if (tag === 0x0a) finish("admitted");
+        else if (tag === 0x42) finish("denied");
+      }
+    };
+  })).toString() + ")(" + JSON.stringify(socketField) + ")");
+}
+
+async function takeScreenshot(browser, name, viewport = { width: 1440, height: 960, mobile: false }) {
   const folder = process.env.MVP_TEST_SCREENSHOTS;
   if (!folder) return;
   await mkdir(folder, { recursive: true });
-  await browser.call("Emulation.setDeviceMetricsOverride", { width: 1440, height: 960, deviceScaleFactor: 1, mobile: false });
+  await browser.call("Emulation.setDeviceMetricsOverride", { ...viewport, deviceScaleFactor: 1 });
   const screenshot = await browser.call("Page.captureScreenshot", { format: "png" });
   await writeFile(join(folder, name), Buffer.from(screenshot.data, "base64"));
   await browser.call("Emulation.clearDeviceMetricsOverride");
@@ -321,6 +362,8 @@ async function runScenarios() {
   assert.equal(await b.run("window.workspaceTestSockets.filter(ws=>ws.readyState===WebSocket.OPEN).length"), 1);
   assert.deepEqual(await b.run("window.workspaceTestSockets.at(-1).commands.filter(cmd=>cmd.type==='conversation.subscribe').map(cmd=>cmd.conversation_id)"), [channel]);
   console.log("Unified live navigation, keyboard sending, history, and one-socket reconnect passed.");
+
+  await verifyNotificationInbox({ owner: a, peer: b, channel, employee: employeeB, until, screenshot: takeScreenshot });
   await takeScreenshot(a, "workspace-channel.png");
 
   if (edgeBinary) {
@@ -485,9 +528,8 @@ async function runScenarios() {
   if (thirdKey) {
     c = await browser(process.env.MVP_TEST_BRAVE ?? binary);
     await login(c, "employee-c", thirdKey, true, false);
-    await until(() => a.run("Boolean(document.querySelector('.rail button[aria-label=\"Workspace Administration\"]'))"), "owner administration control");
-    await a.run("document.querySelector('.rail button[aria-label=\"Workspace Administration\"]').click()");
-    await until(() => a.run("Array.from(document.querySelectorAll('#workspace-administration option')).some(option=>option.textContent.includes('Workspace Owner'))"), "owner reads role definitions");
+    await until(() => a.run("(() => {const button=document.querySelector('.rail button[aria-label=\"Workspace Administration\"]:not([aria-disabled=true])'); if (!button) return false; button.click(); return true;})()"), "owner administration control");
+    await until(() => a.run("Boolean(document.querySelector('#workspace-administration button[aria-label=\"View Workspace Owner\"]'))"), "owner reads role definitions");
     await a.click("Back to workspace");
     assert.equal(await c.run("Boolean(document.querySelector('.rail button[aria-label=\"Workspace Administration\"]'))"),false);
     assert.equal(await c.run("fetch('/api/v1/roles?workspace_id=f0000000-0000-4000-8000-000000000001').then(response=>response.status)"),403);
@@ -666,7 +708,8 @@ async function runScenarios() {
     assert.equal(await a.run("window.testScreenTracks.every(track=>track.readyState==='ended')"), true);
     assert.equal(await c.run("fetch('/api/v1/meetings/" + firstMeeting + "/token', {method:'POST'}).then(r=>r.status)"), 409);
     // Reuse the original SDK signaling address in the fixture browser only. Keep its token out of output.
-    assert.equal(await a.run("new Promise(resolve=>{ const ws=new WebSocket(window.previousMeetingSocket); ws.onerror=()=>resolve(true); ws.onopen=()=>{ws.close();resolve(false)}; })"), true);
+    await until(() => a.shows("Meeting ended."), "SFU room deletion acknowledged");
+    const endedAdmission = await retiredMeetingAdmission(a, "previousMeetingSocket");
     await selectEngineering(a);
     await until(() => a.run("Boolean(document.querySelector('[aria-label=\"Start voice meeting\"]:not(:disabled)'))"), "new meeting available");
     await a.run("document.querySelector('[aria-label=\"Start voice meeting\"]').click()");
@@ -691,8 +734,17 @@ async function runScenarios() {
     assert.equal(await b.run("fetch('/api/v1/meetings/"+secondMeeting+"/token',{method:'POST'}).then(r=>r.status)"),404);
     await until(() => b.run("!Array.from(document.querySelectorAll('.conversation-row')).some(row=>row.textContent.includes('engineering'))"), "revoked B loses channel navigation");
     for (const client of [a,b]) await until(() => client.run("!document.querySelector('.meeting-overlay')"), "policy retires the shared room");
-    await until(() => b.run("new Promise(resolve=>{ const ws=new WebSocket(window.revokedMeetingSocket); ws.onerror=()=>resolve(true); ws.onopen=()=>{ws.close();resolve(false)}; })"), "old admission denied after SFU closure");
-    console.log("Three employees passed group screen sharing. Confidentiality changes retired the next LiveKit room and denied old admission.");
+    await until(() => {
+      assert.match(secondMeeting, /^[0-9a-f-]{36}$/);
+      const sql = "SELECT room_closed_at IS NOT NULL FROM channel_meetings WHERE id='" + secondMeeting + "'";
+      const result = spawnSync("psql.exe", ["--no-password", "--dbname", db.href, "--set", "ON_ERROR_STOP=1", "-Atc", sql], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+      return result.status === 0 && result.stdout.trim() === "t";
+    }, "revoked meeting closed by the SFU");
+    const revokedAdmission = await retiredMeetingAdmission(b, "revokedMeetingSocket");
+    console.log("Group video, screen sharing, stop/restart, leave, and Go membership revocation passed.");
+    console.log("LiveKit previously issued credential outcomes after confirmed closure", { endedAdmission, revokedAdmission });
+    assert.deepEqual({ endedAdmission, revokedAdmission }, { endedAdmission: "denied", revokedAdmission: "denied" });
+
   }
 
   membership("now()");

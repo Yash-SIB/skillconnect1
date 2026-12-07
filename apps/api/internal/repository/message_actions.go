@@ -192,6 +192,7 @@ func (r Messaging) Personal(ctx context.Context, employee, conversation, id, kin
 			(workspace_id,conversation_id,user_id,message_id,kind,title,due_at,completed)
 			VALUES($1,$2,$3,$4,$5,$6,$7,$8)
 			ON CONFLICT(workspace_id,user_id,kind,message_id) DO UPDATE SET title=excluded.title,
+				reminder_read_at=CASE WHEN excluded.due_at IS DISTINCT FROM personal_message_items.due_at THEN NULL ELSE personal_message_items.reminder_read_at END,
 				due_at=excluded.due_at,completed=excluded.completed,updated_at=clock_timestamp()`,
 			workspace, conversation, employee, id, kind, input.Title, input.DueAt, input.Completed)
 		return err

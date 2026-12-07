@@ -17,6 +17,7 @@ func (m Message) Shared() Message {
 	m.Reactions = nil
 	m.CanEdit = false
 	m.CanDelete = false
+	m.NotificationRecipients = nil
 	return m
 }
 
