@@ -61,7 +61,7 @@ REST message fields include `action_version` and optional `edited_at`, `deleted_
 
 Forwarding copies a text snapshot and server-derived sender attribution. It requires source read access and destination send and read access in the same workspace. Sources must be public, non-department channels with no role eligibility requirement, override, protection, announcement-only restriction, or archive state. Attachments and previously forwarded messages are excluded. Forwarded snapshots retain their original attribution and cannot be edited.
 
-`GET /api/v1/message-personal?workspace_id=<uuid>` returns only the authenticated employee's items. A reminder uses `due_at` in RFC 3339. A to-do requires `title`, with optional `due_at` and `completed`. Each kind has one item per employee per source message. Deleted or inaccessible sources return `available:false` with blank message and conversation IDs and title. `DELETE /api/v1/message-personal/{item}?workspace_id=<uuid>` lets the owner remove such an item by its opaque ID. Saved items reference the source without storing its body. Reply preferences are stored for future notification delivery.
+`GET /api/v1/message-personal?workspace_id=<uuid>` returns only the authenticated employee's items. A reminder uses `due_at` in RFC 3339. A to-do requires `title`, with optional `due_at` and `completed`. Each kind has one item per employee per source message. Deleted or inaccessible sources return `available:false` with blank message and conversation IDs and title. `DELETE /api/v1/message-personal/{item}?workspace_id=<uuid>` lets the owner remove such an item by its opaque ID. Saved items reference the source without storing its body. Muted messages suppress reply notices for that parent.
 
 `GET /api/v1/message-unread?workspace_id=<uuid>` returns the employee's readable markers with `conversation_id`, `message_id`, and `version`. The sidebar badge represents an intentional unread marker.
 
@@ -72,6 +72,14 @@ Forwarding copies a text snapshot and server-derived sender attribution. It requ
 - PostgreSQL uses parameterized statements. Conversation creation and membership insertion are atomic. Message sends use the existing unique key with `ON CONFLICT` and a follow-up read under Read Committed to return the winner of a concurrent retry. [PostgreSQL transaction isolation](https://www.postgresql.org/docs/18/transaction-iso.html)
 
 Errors use the shape `{"error":{"code":"not_found","message":"Resource not found"}}`. Statuses include 400 for validation, 401 for invalid or missing authentication, 403 for an unavailable workspace membership or inactive DM peer on send, 404 for a missing or inaccessible conversation or DM peer on creation, 409 for conflicts, 413 for an oversized body, and 415 for an unsupported content type. 500 and 503 return generic messages.
+
+## In-app notification inbox
+
+The authenticated employee supplies `workspace_id` on each route. `GET /api/v1/me/notification-inbox` returns `{"items":[{"id":"UUID","kind":"mention|reply|reminder","conversation_id":"UUID","message_id":"UUID","created_at":"RFC3339","read_at":null}],"unread":0}`. A read timestamp replaces `null` after marking an item read. The latest 100 visible items are returned, with an unread count across the entire visible inbox.
+
+`PUT /api/v1/me/notification-inbox/{kind}/{id}/read` marks one visible item read and returns 204. `PUT /api/v1/me/notification-inbox/read` marks all currently visible items read and returns 204. Mutations are idempotent. A foreign, deleted, revoked, or future item cannot be marked singly and returns 404. The API exposes references only and clients use the existing authorized conversation message endpoint to open sources.
+
+New message notifications are created in the message transaction, deduplicated per message and recipient, and signaled using the existing employee-only `message.personal_changed` event after commit. The event carries no notification body or source IDs. Reminders become visible at their due time and are refreshed periodically. Pause settings suppress alert badges while preserving inbox access.
 
 ## Workspace navigation
 

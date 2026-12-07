@@ -86,6 +86,9 @@ func run() error {
 	httpapi.Administration{Store: authz.Admin{Pool: pool, Notify: hub.NotifyPermission}}.Register(router, verifier)
 	httpapi.Profiles{Store: repository.Messaging{Pool: pool}, Notify: hub.NotifyProfile}.Register(router, verifier)
 	httpapi.WorkspaceNavigation{Store: repository.Messaging{Pool: pool}, NotifyPersonal: hub.NotifyPersonal, NotifyConversation: hub.NotifyConversation}.Register(router, verifier)
+	if pool != nil {
+		httpapi.Notifications{Store: repository.Messaging{Pool: pool}, NotifyPersonal: hub.NotifyPersonal}.Register(router, verifier)
+	}
 	var handler http.Handler = router
 	channels := httpapi.Channels{Store: repository.Messaging{Pool: pool}, NotifyChannel: hub.NotifyChannel, NotifyMeeting: hub.NotifyMeeting}
 	if gateway != nil {
