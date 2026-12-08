@@ -1,4 +1,4 @@
-﻿# SkillConnect
+# SkillConnect
 
 SkillConnect is Skillinabox’s internal team workspace prototype. Phase 1 runs entirely with fictional demo data and uses the existing Next.js App Router, TypeScript, and Tailwind CSS setup in `apps/web`.
 
@@ -43,7 +43,7 @@ The [Go API guide](apps/api/README.md) covers the local PostgreSQL setup, migrat
 
 For the local two-employee messaging demo, see the [realtime MVP runbook](docs/realtime-mvp.md). The [MVP handover](docs/mvp-delivery.md) covers the delivery scope, setup, verification, and deployment blockers.
 
-The [channel meeting runbook](docs/channel-meetings.md) covers the authenticated three-employee workspace and group media setup.
+Voice calls, video calls, channel meetings, and screen sharing are disabled in normal builds due to unresolved LiveKit admission-security limitations. These features are available only in an explicitly enabled, loopback-only synthetic demo. See the [media security notes](docs/media-security.md), [local calling runbook](docs/local-calling.md), and [channel meeting checklist](docs/channel-meetings.md).
 
 
 Go evaluates workspace roles after migration 0005. Provision an owner explicitly before administering the workspace or creating workspace-wide channels. See [RBAC administration](docs/rbac-administration.md).

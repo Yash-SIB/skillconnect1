@@ -31,6 +31,10 @@ func main() {
 }
 
 func run() error {
+	media, err := calls.LocalDemoFromEnvironment()
+	if err != nil {
+		return err
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -72,6 +76,11 @@ func run() error {
 		verifier = gateway
 		origins = gateway.Origin()
 	}
+	if media != nil {
+		if err := verifyLocalMediaDemoFixture(ctx, pool); err != nil {
+			return err
+		}
+	}
 	socket, err := realtime.NewEndpoint(hub, authorizer, origins)
 	if err != nil {
 		return err
@@ -92,16 +101,13 @@ func run() error {
 	var handler http.Handler = router
 	channels := httpapi.Channels{Store: repository.Messaging{Pool: pool}, NotifyChannel: hub.NotifyChannel, NotifyMeeting: hub.NotifyMeeting}
 	if gateway != nil {
-		callTokens, err := calls.FromEnvironment(repository.Messaging{Pool: pool})
-		if err != nil {
-			return err
-		}
-		if callTokens != nil {
-			channels.Media = callTokens
-			go channels.Sweep(ctx)
-			invites := calls.Invitations{Pool: pool, Media: callTokens, Notify: hub.NotifyCall}
+		if media != nil {
+			channels.Media = media
+			invites := calls.Invitations{Pool: pool, Media: media, Notify: hub.NotifyCall}
 			invites.Register(router, verifier)
 			go invites.Sweep(ctx)
+			go channels.Sweep(ctx)
+			log.Print("local synthetic media demo enabled; LiveKit admission revocation remains unresolved")
 		}
 		handler = gateway.Handler(handler)
 	}

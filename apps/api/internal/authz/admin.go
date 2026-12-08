@@ -90,8 +90,9 @@ func (a Admin) write(ctx context.Context, workspace string, op func(pgx.Tx) erro
 	return err
 }
 
-// Retire first, then let the existing workers close LiveKit rooms. Re-granting a
-// permission cannot reactivate an old room or its already-issued credentials.
+// Retire the application records before scheduling SFU cleanup. Re-granting
+// permission cannot reactivate the database record. Previously issued credentials
+// still depend on revocation at the SFU admission boundary.
 func retireMedia(ctx context.Context, tx pgx.Tx, workspace string) error {
 	if _, err := tx.Exec(ctx, `UPDATE channel_meetings m SET ended_at=now()
        WHERE m.workspace_id=$1 AND m.ended_at IS NULL AND (

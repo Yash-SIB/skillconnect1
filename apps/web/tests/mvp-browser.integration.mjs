@@ -42,7 +42,8 @@ async function until(check, label) {
 
 async function browser(executable) {
   const profile = await mkdtemp(join(tmpdir(), "skillconnect-browser-"));
-  const child = spawn(executable, ["--headless=new", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required", "--no-first-run", "--no-default-browser-check",
+  const loopbackCandidate = process.env.MVP_TEST_LOOPBACK_MEDIA === "true" ? ["--allow-loopback-in-peer-connection"] : [];
+  const child = spawn(executable, ["--headless=new", ...loopbackCandidate, "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required", "--no-first-run", "--no-default-browser-check",
     "--disable-background-networking", "--window-size=1440,960", "--disable-gpu", "--remote-debugging-port=0",
     "--user-data-dir=" + profile, "about:blank"], { stdio: "ignore" });
   children.push(child);

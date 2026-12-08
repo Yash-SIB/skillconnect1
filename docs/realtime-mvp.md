@@ -32,6 +32,7 @@ $provision = "const c=require('node:crypto'); console.log(JSON.stringify([0,1].m
 $accounts = node -e $provision | ConvertFrom-Json
 $env:MVP_EMPLOYEE_A_KEY_HASH = $accounts[0].hash
 $env:MVP_EMPLOYEE_B_KEY_HASH = $accounts[1].hash
+Remove-Item Env:LIVEKIT_URL, Env:LIVEKIT_API_KEY, Env:LIVEKIT_API_SECRET -ErrorAction SilentlyContinue
 $env:SKILLCONNECT_MVP_ENABLED = 'true'
 $env:API_ADDR = '127.0.0.1:8080'
 Push-Location apps/api
@@ -45,11 +46,10 @@ To run the checked-in acceptance test with a fresh database, provide `MVP_TEST_C
 ## Unified workspace acceptance
 
 1. Sign in through the gateway in Chrome and Edge. In each session, check that the sidebar contains only the authorized general channel and the other fixture employee's direct message. Collapse and reopen the sidebar and its two groups. Use **Find a conversation** to switch to the DM, then **Home** to return to general.
-2. Send a message in each direction. Use **Shift+Enter** for a newline, then **Enter** to send. Verify the author and timestamp in the other browser, then reload to check persisted history. Keep the recipient in general while starting a call from the caller's DM header.
-3. Decline the first invitation, then accept a new one. Select **Back to messages**, switch conversations, and verify the call continues. Return to the call and end it. Use the [local calling runbook](local-calling.md) for camera and microphone checks.
-4. Open the gateway root and check the **Demo preview** label and **Employee sign-in** link. Open /workspace after signing out to confirm it requires a session.
+2. Send a message in each direction. Use **Shift+Enter** for a newline, then **Enter** to send. Verify the author and timestamp in the other browser, then reload to check persisted history.
+3. Open the gateway root and check the **Demo preview** label and **Employee sign-in** link. Open /workspace after signing out to confirm it requires a session.
 
-The integration script drives both Chromium browsers using the disposable fixture. Set MVP_TEST_EDGE to the Edge executable to include LiveKit calls and MVP_TEST_SCREENSHOTS to an output directory to capture the authenticated channel and DM views. Media uses synthetic capture devices in automation.
+The messaging-only integration script drives two isolated Chromium sessions on the disposable fixture. Leave `MVP_TEST_EDGE` and `MVP_TEST_EMPLOYEE_C_KEY` unset so the script runs its messaging checks. Set `MVP_TEST_SCREENSHOTS` to capture the authenticated views. Media checks remain a separate [release requirement](media-security.md).
 
 ## Scope and next call milestone
 
@@ -57,7 +57,7 @@ Sessions use opaque random tokens and an HttpOnly, SameSite=Strict cookie, expir
 
 Future Google OAuth should map an administratively verified issuer and subject to the same approved internal employee ID, use a separately reviewed session verifier, and retire the local key mode. Preserve the Go workspace and conversation authorization boundary.
 
-After the two-session messaging demo, add a server-side LiveKit token endpoint that checks active DM membership and grants short-lived access to one room for the authenticated internal employee. Keep LiveKit API credentials on the server. Use the React `LiveKitRoom` and `RoomAudioRenderer` with microphone and camera controls, and verify two peers, permission denial, and disconnect behavior before exposing calling. [LiveKit React SDK](https://docs.livekit.io/reference/components/react/) · [LiveKit token authentication](https://docs.livekit.io/frontends/build/authentication/)
+Calling remains disabled in the normal build. Use the [isolated synthetic demo](local-calling.md#isolated-local-calling-demo) for local functional checks. Employee-facing deployment requires verified [media admission and revocation](media-security.md). [LiveKit React SDK](https://docs.livekit.io/reference/components/react/) · [LiveKit token authentication](https://docs.livekit.io/frontends/build/authentication/)
 
 
 For one-to-one voice and video, follow the [local calling runbook](local-calling.md).

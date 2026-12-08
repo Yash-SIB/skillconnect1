@@ -170,6 +170,8 @@ The hub runs in one process. It provides no replay buffer, delivery acknowledgme
 
 ## Local DM calls
 
+> The default API does not register the DM calling routes. This contract is available only in the [isolated local calling demo](local-calling.md#isolated-local-calling-demo).
+
 These routes use the authenticated loopback MVP gateway. They require the same cookie and origin checks as messaging. Send a per-document UUID in the X-Call-Tab header. The server uses this value to coordinate tabs. Employee identity comes from the authenticated session.
 
 | Method and path | Request | Success |
@@ -202,6 +204,8 @@ Authenticated channel creation accepts an optional `description` up to 500 Unico
 The existing members route lists active members. Active channel creators and channel members with workspace owner or admin roles can add and remove. A creator must remain a member in this release. Duplicate or inapplicable mutations return 409. Inaccessible channels and ineligible member targets return 404. A scoped, metadata-free channel.changed WebSocket event invalidates conversation and member lists after commit.
 
 ## Group meetings
+
+> In default messaging mode, the authenticated snapshot reports `available: false`. Creating a meeting or requesting a token returns `503 media_unavailable`. The rest of this section applies to the isolated local demo.
 
 | Method and path | Request | Success |
 | --- | --- | --- |

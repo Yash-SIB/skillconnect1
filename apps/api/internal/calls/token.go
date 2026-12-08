@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,17 +35,28 @@ type Handler struct {
 	now           func() time.Time
 }
 
-func FromEnvironment(members Membership) (*Handler, error) {
+// LocalDemoFromEnvironment reads configuration before the server binds a port.
+func LocalDemoFromEnvironment() (*Handler, error) {
+	flag := os.Getenv("SKILLCONNECT_LOCAL_MEDIA_DEMO")
 	endpoint, key, secret := os.Getenv("LIVEKIT_URL"), os.Getenv("LIVEKIT_API_KEY"), os.Getenv("LIVEKIT_API_SECRET")
-	if endpoint == "" && key == "" && secret == "" {
+	if (flag == "" || flag == "false") && endpoint == "" && key == "" && secret == "" {
 		return nil, nil
 	}
-	u, err := url.Parse(endpoint)
-	if err != nil || u.Scheme != "ws" || u.Hostname() != "127.0.0.1" || u.Port() == "" ||
-		u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || key == "" || secret == "" {
-		return nil, errors.New("calling requires a loopback LiveKit WebSocket URL, API key, and API secret")
+	if !localMediaDemoBuild || flag != "true" || os.Getenv("SKILLCONNECT_MVP_ENABLED") != "true" || os.Getenv("SKILLCONNECT_MVP_RBAC_TEST") == "true" {
+		return nil, errors.New("LiveKit media requires the local demo build, explicit opt-in and synthetic MVP gateway; clear media settings to start messaging")
 	}
-	return &Handler{members: members, endpoint: endpoint, key: key, secret: []byte(secret), now: time.Now}, nil
+
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Scheme != "ws" || u.Hostname() != "127.0.0.1" || u.User != nil ||
+		u.Path != "" || u.RawQuery != "" || u.ForceQuery || strings.Contains(endpoint, "#") {
+		return nil, errors.New("local media demo requires a bare loopback ws URL")
+	}
+	port, err := strconv.ParseUint(u.Port(), 10, 16)
+	if err != nil || port == 0 || strings.TrimSpace(key) == "" || len(strings.TrimSpace(secret)) < 32 {
+		return nil, errors.New("local media demo requires a loopback port and dedicated LiveKit credentials with a secret of at least 32 bytes")
+	}
+
+	return &Handler{endpoint: u.String(), key: key, secret: []byte(secret), now: time.Now}, nil
 }
 
 func respond(w http.ResponseWriter, status int, body map[string]string) {
