@@ -491,9 +491,22 @@ async function runScenarios() {
     for (const browser of [a,b]) {
       await until(() => browser.run("Array.from(document.querySelectorAll('.call-stage video')).filter(x=>x.currentTime>0 && x.videoWidth>0).length===2"), "local and remote video");
     }
-    await a.call("Emulation.setDeviceMetricsOverride", { width: 390, height: 640, deviceScaleFactor: 1, mobile: false });
-    await until(() => a.run("(() => {const overlay = document.querySelector('.call-overlay'); const dock = document.querySelector('.call-dock').getBoundingClientRect(); return innerWidth === 390 && overlay.scrollWidth <= innerWidth && dock.bottom <= innerHeight && dock.left >= 0 && dock.right <= innerWidth;})()"), "call controls fit the narrow viewport");
+    for (const [width, height] of [[1440, 900], [1024, 620], [768, 580], [390, 640], [360, 400]]) {
+      await a.call("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+      await until(() => a.run("(" + (() => {
+        const overlay = document.querySelector(".call-overlay");
+        const dock = overlay.querySelector(".call-dock").getBoundingClientRect();
+        const stage = overlay.querySelector(".call-stage").getBoundingClientRect();
+        const self = overlay.querySelector(".call-self video");
+        const remote = overlay.querySelector(".call-stage > video");
+        return overlay.scrollWidth <= innerWidth && overlay.scrollHeight <= innerHeight &&
+          dock.bottom <= innerHeight && dock.left >= 0 && dock.right <= innerWidth && stage.bottom <= dock.top &&
+          getComputedStyle(self).transform === "matrix(-1, 0, 0, 1, 0, 0)" &&
+          getComputedStyle(remote).transform === "none" && getComputedStyle(remote).objectFit === "contain";
+      }).toString() + ")()"), "call stage and controls fit " + width + "×" + height);
+    }
     await a.call("Emulation.clearDeviceMetricsOverride");
+    await takeScreenshot(a, "direct-video-call.png", { width: 1440, height: 900, mobile: false });
     await action(a,"Turn camera off");
     await until(() => a.run("Boolean(document.querySelector('[aria-label=\"Turn camera on\"]'))"),"camera muted");
     await action(a,"Turn camera on");
@@ -680,14 +693,39 @@ async function runScenarios() {
     const seen = browser => browser.run("Array.from(document.querySelectorAll('.meeting-tile'), tile=>tile.dataset.participantId).sort()");
     for (const browser of [a,b,c]) {
       await until(async () => JSON.stringify(await seen(browser)) === JSON.stringify(ids), "three distinct LiveKit identities");
+      await until(() => browser.run("document.querySelector('.meeting-grid').dataset.count === '3' && ['Employee A', 'Employee B', 'Employee C'].every(name => [...document.querySelectorAll('.meeting-tile figcaption')].some(caption => caption.textContent.includes(name)))"), "three participant names and gallery count");
       await until(() => browser.run("Array.from(document.querySelectorAll('.meeting-tile video')).filter(v=>v.videoWidth>0 && v.currentTime>0).length===3"), "three camera tracks render");
       await until(() => browser.run("Array.from(document.querySelectorAll('.meeting-overlay audio')).some(x=>x.currentTime>0 && x.srcObject?.getAudioTracks().some(t=>t.readyState==='live'))"), "remote meeting audio");
     }
+    assert.equal(await b.run("Boolean(document.querySelector('.meeting-overlay [aria-label=\"End meeting\"]'))"), false);
+    await until(() => b.run("document.querySelector('.meeting-tile .meeting-host')?.closest('figure').dataset.participantId === " + JSON.stringify(ids[0])), "organizer marked on their tile");
+    assert.equal(await b.run("[...document.querySelectorAll('.meeting-tile video')].every(video => getComputedStyle(video).objectFit === 'contain')"), true);
+    await takeScreenshot(b, "channel-video-meeting.png", { width: 1440, height: 900, mobile: false });
+    await b.run("window.testMeetingCameras = [...document.querySelectorAll('.meeting-tile video')]; true");
     await a.click("Share screen");
     await Promise.all([b,c].map(client => until(() => screenVisible(client), "group screen video plays")));
+    await until(() => b.run("(" + (() => {
+      const body = document.querySelector(".meeting-body");
+      const screen = body.querySelector(".screen-presentations").getBoundingClientRect();
+      const gallery = body.querySelector(".meeting-grid").getBoundingClientRect();
+      return body.dataset.presenting === "true" && screen.height > gallery.height && screen.bottom <= gallery.top &&
+        getComputedStyle(body.querySelector(".screen-presentations video")).objectFit === "contain" &&
+        window.testMeetingCameras.every(video => video.isConnected);
+    }).toString() + ")()"), "presentation takes the primary stage without replacing cameras");
     await Promise.all([b,c].map(client => until(() => client.shows("Employee A is sharing their screen"), "group presenter is named")));
+    await takeScreenshot(b, "channel-screen-presentation.png", { width: 1440, height: 900, mobile: false });
+    await b.call("Emulation.setDeviceMetricsOverride", { width: 360, height: 400, deviceScaleFactor: 1, mobile: false });
+    await until(() => b.run("(" + (() => {
+      const overlay = document.querySelector(".meeting-overlay");
+      const body = overlay.querySelector(".meeting-body").getBoundingClientRect();
+      const dock = overlay.querySelector(".call-dock").getBoundingClientRect();
+      return innerWidth === 360 && overlay.scrollWidth <= innerWidth && body.bottom <= dock.top &&
+        dock.bottom <= innerHeight && dock.left >= 0 && dock.right <= innerWidth;
+    }).toString() + ")()"), "presentation and meeting controls fit a short mobile viewport");
+    await b.call("Emulation.clearDeviceMetricsOverride");
     await a.run("const track=window.testScreenTracks.at(-1); track.stop(); track.dispatchEvent(new Event('ended'))");
     await Promise.all([a,b,c].map(client => until(() => screenGone(client), "native-ended screen disappears")));
+    await until(() => b.run("document.querySelector('.meeting-body').dataset.presenting === 'false' && window.testMeetingCameras.every(video => video.isConnected)"), "gallery returns with existing camera elements");
     await a.click("Share screen");
     await Promise.all([b,c].map(client => until(() => screenVisible(client), "group screen restarts")));
     const firstMeeting = (await readMeeting(a)).meeting.id;
@@ -714,7 +752,7 @@ async function runScenarios() {
     await selectEngineering(a);
     await until(() => a.run("Boolean(document.querySelector('[aria-label=\"Start voice meeting\"]:not(:disabled)'))"), "new meeting available");
     await a.run("document.querySelector('[aria-label=\"Start voice meeting\"]').click()");
-    await until(() => a.shows("voice meeting"), "separate voice meeting");
+    await until(() => a.shows("Voice meeting"), "separate voice meeting");
     const secondMeeting = (await readMeeting(a)).meeting.id;
     assert.notEqual(firstMeeting, secondMeeting);
     await until(() => b.shows("Meeting in progress"), "second meeting appears for B");

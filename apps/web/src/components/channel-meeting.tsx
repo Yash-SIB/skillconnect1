@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { RoomAudioRenderer, StartAudio, VideoTrack, useConnectionState, useLocalParticipant, useParticipants, useTracks } from "@livekit/components-react";
-import { ConnectionState, Track, type Room } from "livekit-client";
+import { RoomAudioRenderer, StartAudio, VideoTrack, useConnectionState, useLocalParticipant, useIsSpeaking, useParticipants, useTrackMutedIndicator, useTracks, type TrackReference } from "@livekit/components-react";
+import { HugeiconsIcon } from "@hugeicons/react";
+import { MicOff01Icon, VideoOffIcon } from "@hugeicons/core-free-icons";
+import { ConnectionState, Track, type Participant, type Room } from "livekit-client";
 import { ApiError } from "@/lib/api/client";
 import type { ApiMeeting, MeetingKind, MeetingSnapshot } from "@/lib/api/models";
 import type { createApiWorkspace } from "@/lib/workspace/api-adapter";
 import type { Conversation } from "@/lib/workspace/models";
 import { CallRoom, isRoomConnection, type RoomConnection, type MediaJoinStatus } from "./call-room";
 import { IconButton } from "./ui";
-import { ScreenShareButton, SharedScreens, useScreenSharing } from "./screen-sharing";
+import { useScreenSharing } from "./screen-sharing";
+import { Face, MeetingControls, MeetingExit, MeetingHeader, MeetingPending, MeetingStage, formatMeetingDuration } from "./meeting-ui";
 import { useCallInput } from "./use-call-input";
 
 type Adapter = ReturnType<typeof createApiWorkspace>;
@@ -144,25 +147,38 @@ function MeetingOverlay({ joined, adapter, leave, end, busy, error, failure }: {
     return () => request.abort();
   }, [adapter, attempt, failure, joined.meeting.id]);
 
+  const back = () => setHidden(true);
+  const exit = <>
+    <MeetingExit action={leave}>Leave meeting</MeetingExit>
+    {joined.meeting.can_end && <MeetingExit action={end} disabled={busy} destructive>End meeting</MeetingExit>}
+  </>;
   return <>
     {hidden && <aside className="call-toast" aria-label="Current meeting">#{joined.channel}
       <button onClick={() => setHidden(false)}>Return to meeting</button>
       <button onClick={leave}>Leave meeting</button></aside>}
     <section className="call-overlay meeting-overlay" aria-label="Channel meeting" hidden={hidden}>
-      <header><div><h2>#{joined.channel} · {joined.meeting.kind} meeting</h2><p>Organizer {joined.meeting.organizer}</p></div>
-        <button onClick={() => setHidden(true)}>Back to messages</button></header>
-      {connection ? <CallRoom connection={connection}>{(room, status) => <MeetingMedia room={room} status={status} joined={joined} canShare={connection.can_share_screen === true} />}</CallRoom> :
-        <div role="status">{tokenError || "Joining meeting…"} {tokenError && <button onClick={() => { setTokenError(""); setAttempt(value => value + 1); }}>Retry join</button>}</div>}
+      {connection ? <CallRoom connection={connection}>{(room, status) =>
+        <MeetingMedia room={room} status={status} joined={joined} canShare={connection.can_share_screen === true} back={back} exit={exit} />
+      }</CallRoom> : <>
+        <MeetingHeader title={meetingTitle(joined)} organizer={joined.meeting.organizer} back={back}
+          status={tokenError || "Joining meeting…"} tone={tokenError ? "failed" : "pending"} />
+        <MeetingPending>{tokenError || "Connecting to the meeting…"}
+          {tokenError && <button type="button" onClick={() => { setTokenError(""); setAttempt(value => value + 1); }}>Retry join</button>}
+        </MeetingPending>
+        <MeetingControls>{exit}</MeetingControls>
+      </>}
       {error && <p role="alert">{error}</p>}
-      <div className="meeting-exit">
-        <button onClick={leave}>Leave meeting</button>
-        {joined.meeting.can_end && <button className="meeting-end" disabled={busy} onClick={end}>End meeting</button>}
-      </div>
     </section>
   </>;
 }
 
-function MeetingMedia({ room, status, joined, canShare }: { room: Room; status: MediaJoinStatus; joined: JoinedMeeting; canShare: boolean }) {
+function meetingTitle({ channel, meeting }: JoinedMeeting) {
+  return "#" + channel + " · " + (meeting.kind === "video" ? "Video" : "Voice") + " meeting";
+}
+
+function MeetingMedia({ room, status, joined, canShare, back, exit }: {
+  room: Room; status: MediaJoinStatus; joined: JoinedMeeting; canShare: boolean; back: () => void; exit: React.ReactNode;
+}) {
   const connection = useConnectionState();
   const participants = useParticipants();
   const tracks = useTracks([Track.Source.Camera]);
@@ -178,40 +194,45 @@ function MeetingMedia({ room, status, joined, canShare }: { room: Room; status: 
     return () => { clearTimeout(first); clearInterval(timer); };
   }, [joined.meeting.created_at]);
   const connected = connection === ConnectionState.Connected;
-  const sharing = useScreenSharing(room, connected,canShare);
+  const sharing = useScreenSharing(room, connected, canShare);
   const reconnecting = connection === ConnectionState.Reconnecting || connection === ConnectionState.SignalReconnecting;
+  const failed = !connected && !reconnecting && (status === "failed" || status === "joined");
   const label = connected ? "Connected" : reconnecting ? "Reconnecting…" : status === "failed" ? "Could not connect to meeting media." :
     status === "joined" ? "Disconnected" : "Connecting…";
-  const duration = Math.floor(elapsed / 60) + ":" + String(elapsed % 60).padStart(2, "0");
   return <>
-    <p role="status" className="meeting-status">{label} · {participants.length} {participants.length === 1 ? "participant" : "participants"} · {duration}</p>
-    <SharedScreens sharing={sharing} />
-    <div className="meeting-grid">
-      {participants.map(person => {
-        const name = person.name || (person.isLocal ? "You" : "Participant");
-        const track = video && tracks.find(entry => entry.participant.identity === person.identity && !entry.publication.isMuted &&
-          (!person.isLocal || camera.enabled));
-        const initials = name.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join("").toUpperCase();
-        return <figure key={person.identity} className="meeting-tile" data-participant-id={person.identity}>
-          {track ? <VideoTrack trackRef={track} muted={person.isLocal} /> : <span aria-hidden="true" className="call-avatar">{initials}</span>}
-          <figcaption>{name}{person.isLocal ? " (you)" : ""}</figcaption>
-        </figure>;
-      })}
-    </div>
-    <div className="call-dock">
-      <ScreenShareButton sharing={sharing} />
-      <IconButton icon="mic" label={microphone.enabled ? "Mute microphone" : "Unmute microphone"}
-        aria-pressed={microphone.enabled} disabled={!connected || microphone.pending} onClick={microphone.toggle} />
-      {video && <IconButton icon="video" label={camera.enabled ? "Turn camera off" : "Turn camera on"}
-        aria-pressed={camera.enabled} disabled={!connected || camera.pending} onClick={camera.toggle} />}
-    </div>
-    <div className="call-device-feedback" aria-live="polite">
-      {microphone.warning && <div><p>{microphone.warning}</p>{!microphone.enabled &&
-        <button disabled={!connected || microphone.pending} onClick={microphone.retry}>Retry microphone</button>}</div>}
-      {video && camera.warning && <div><p>{camera.warning}</p>{!camera.enabled &&
-        <button disabled={!connected || camera.pending} onClick={camera.retry}>Retry camera</button>}</div>}
-    </div>
-    <StartAudio label="Enable meeting audio" />
+    <MeetingHeader title={meetingTitle(joined)} organizer={joined.meeting.organizer} status={label} back={back}
+      details={connected ? participants.length + (participants.length === 1 ? " participant" : " participants") : undefined}
+      duration={status === "joined" ? formatMeetingDuration(elapsed) : undefined}
+      tone={connected ? "live" : reconnecting ? "reconnecting" : failed ? "failed" : "pending"} />
+    <MeetingStage sharing={sharing}>
+      {participants.length > 0 ? <div className="meeting-grid" data-count={Math.min(participants.length, 7)} aria-label="Meeting participants">
+        {participants.map(person => <ParticipantTile key={person.identity} person={person} video={video}
+          organizer={person.identity === joined.meeting.created_by}
+          track={video && (!person.isLocal || camera.enabled) ? tracks.find(entry =>
+            entry.participant.identity === person.identity && !entry.publication.isMuted) : undefined} />)}
+      </div> : <div className="meeting-pending">{failed ? label : "Connecting to the meeting…"}</div>}
+    </MeetingStage>
+    <MeetingControls sharing={sharing} microphone={microphone} camera={video ? camera : undefined}
+      audio={<StartAudio label="Enable meeting audio" />}>{exit}</MeetingControls>
     <RoomAudioRenderer />
   </>;
+}
+
+function ParticipantTile({ person, track, video, organizer }: {
+  person: Participant; track?: TrackReference; video: boolean; organizer: boolean;
+}) {
+  const name = person.name || (person.isLocal ? "You" : "Participant");
+  const speaking = useIsSpeaking(person);
+  const { isMuted } = useTrackMutedIndicator({ participant: person, source: Track.Source.Microphone });
+  return <figure className="meeting-tile" data-participant-id={person.identity} data-local={person.isLocal} data-speaking={speaking}>
+    {track ? <VideoTrack trackRef={track} muted={person.isLocal} /> : <Face name={name} />}
+    <figcaption>
+      <span>{name}{person.isLocal && person.name ? " (you)" : ""}</span>
+      {organizer && <small className="meeting-host">Organizer</small>}
+      {isMuted && <span className="meeting-tile-state" role="img" aria-label="Microphone muted" title="Microphone muted">
+        <HugeiconsIcon icon={MicOff01Icon} size={14} aria-hidden="true" /></span>}
+      {video && !track && <span className="meeting-tile-state" role="img" aria-label="Camera off" title="Camera off">
+        <HugeiconsIcon icon={VideoOffIcon} size={14} aria-hidden="true" /></span>}
+    </figcaption>
+  </figure>;
 }

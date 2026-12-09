@@ -2,12 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { RoomAudioRenderer, StartAudio, useConnectionState, useLocalParticipant, useParticipants,
-  useTracks, VideoTrack } from "@livekit/components-react";
+  useSpeakingParticipants, useTracks, VideoTrack } from "@livekit/components-react";
 import { ConnectionState, Track, type Room } from "livekit-client";
 import { Modal } from "./dialogs";
-import { IconButton } from "./ui";
+import { Face, MeetingControls, MeetingExit, MeetingHeader, MeetingPending, MeetingStage, formatMeetingDuration } from "./meeting-ui";
 import { CallRoom, isRoomConnection, type MediaJoinStatus, type RoomConnection } from "./call-room";
-import { ScreenShareButton, SharedScreens, useScreenSharing } from "./screen-sharing";
+import { useScreenSharing } from "./screen-sharing";
 import { useCallInput } from "./use-call-input";
 import "@livekit/components-styles";
 
@@ -87,18 +87,17 @@ export function useCalls(enabled: boolean, unauthorized: () => void) {
   };
 }
 
-function Face({ name }: { name: string }) {
-  return <span className="call-avatar" aria-hidden="true">{name.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join("").toUpperCase()}</span>;
-}
-
-function CallMedia({ call, end, room, join, startCamera, canShare }: { call: Call; end: () => void; room: Room; startCamera: boolean; canShare: boolean; join: MediaJoinStatus }) {
+function CallMedia({ call, end, back, room, join, startCamera, canShare }: {
+  call: Call; end: () => void; back: () => void; room: Room; startCamera: boolean; canShare: boolean; join: MediaJoinStatus;
+}) {
   const connection = useConnectionState();
   const participants = useParticipants();
+  const speakers = useSpeakingParticipants();
   const cameras = useTracks([Track.Source.Camera]);
   const { microphoneTrack, cameraTrack } = useLocalParticipant();
   const mic = useCallInput(room, "microphone", microphoneTrack, true);
   const camera = useCallInput(room, "camera", cameraTrack, call.kind === "video" && startCamera);
-  const [elapsed, setElapsed] = useState(0);
+  const [elapsed, setElapsed] = useState<number>();
   const started = useRef<number>(null);
   const peerConnected = connection === ConnectionState.Connected && participants.length === 2;
   useEffect(() => {
@@ -113,45 +112,39 @@ function CallMedia({ call, end, room, join, startCamera, canShare }: { call: Cal
   const local = camera.enabled && cameras.find(({ participant }) => participant.isLocal);
   const me = participants.find(participant => participant.isLocal)?.name || "You";
   const connected = connection === ConnectionState.Connected;
-  const sharing = useScreenSharing(room, connected,canShare);
+  const sharing = useScreenSharing(room, connected, canShare);
+  const reconnecting = connection === ConnectionState.Reconnecting || connection === ConnectionState.SignalReconnecting;
+  const failed = connection === ConnectionState.Disconnected && (join === "failed" || join === "joined");
   const status = connected ? (peerConnected ? "Connected" : "Waiting for " + call.peer) :
-    (connection === ConnectionState.Reconnecting || connection === ConnectionState.SignalReconnecting) ? "Reconnecting…" :
-    connection === ConnectionState.Disconnected && join === "failed" ? "Unable to connect to the call." :
-    connection === ConnectionState.Disconnected && join === "joined" ? "Disconnected" : "Connecting…";
-  const time = Math.floor(elapsed / 60).toString().padStart(2, "0") + ":" + (elapsed % 60).toString().padStart(2, "0");
+    reconnecting ? "Reconnecting…" : failed ? (join === "failed" ? "Unable to connect to the call." : "Disconnected") : "Connecting…";
+  const video = call.kind === "video";
   return <>
-    <SharedScreens sharing={sharing} />
-    <div className="call-stage">
-      {call.kind === "video" && remote ? <VideoTrack trackRef={remote} /> : <Face name={call.peer} />}
-      {call.kind === "video" && <figure className="call-self">
-        {local ? <VideoTrack trackRef={local} muted /> : <Face name={me} />}<figcaption>{me} (you)</figcaption>
-      </figure>}
-      <div className="call-caption"><h2>{call.peer}</h2>
-        <p role="status">{status}{peerConnected ? " · " + time : ""}</p>
+    <MeetingHeader title={callTitle(call)} status={status} back={back}
+      tone={connected ? "live" : reconnecting ? "reconnecting" : failed ? "failed" : "pending"}
+      duration={peerConnected || elapsed !== undefined ? formatMeetingDuration(elapsed ?? 0) : undefined} />
+    <MeetingStage sharing={sharing}>
+      <div className="call-stage" data-video={video} data-speaking={speakers.some(person => !person.isLocal)}>
+        {video && remote ? <><VideoTrack trackRef={remote} /><span className="call-peer-label">{call.peer}</span></> :
+          <div className="call-identity"><Face name={call.peer} /><strong>{call.peer}</strong>
+            {failed && <small>{status}</small>}</div>}
+        {video && <figure className="call-self">
+          {local ? <VideoTrack trackRef={local} muted /> : <Face name={me} />}<figcaption>You</figcaption>
+        </figure>}
       </div>
-    </div>
-    <div className="call-dock">
-      <ScreenShareButton sharing={sharing} />
-      <IconButton onClick={mic.toggle} icon="mic" label={mic.enabled ? "Mute microphone" : "Unmute microphone"}
-        aria-pressed={mic.enabled} disabled={!connected || mic.pending} />
-      {call.kind === "video" && <IconButton onClick={camera.toggle} icon="video" label={camera.enabled ? "Turn camera off" : "Turn camera on"}
-        aria-pressed={camera.enabled} disabled={!connected || camera.pending} />}
-      <IconButton icon="phone" label="End call" className="call-hangup" onClick={end} />
-    </div>
-    <StartAudio label="Enable call audio" />
-    <div className="call-device-feedback" aria-live="polite">
-      {mic.warning && <div><p>{mic.warning}</p>
-        {!mic.enabled && <button type="button" disabled={!connected || mic.pending} onClick={mic.retry}>Retry microphone</button>}
-      </div>}
-      {call.kind === "video" && camera.warning && <div><p>{camera.warning}</p>
-        {!camera.enabled && <button type="button" disabled={!connected || camera.pending} onClick={camera.retry}>Retry camera</button>}
-      </div>}
-    </div>
+    </MeetingStage>
+    <MeetingControls sharing={sharing} microphone={mic} camera={video ? camera : undefined}
+      audio={<StartAudio label="Enable call audio" />}>
+      <MeetingExit action={end} destructive>End call</MeetingExit>
+    </MeetingControls>
     <RoomAudioRenderer />
   </>;
 }
 
-function Media({ call, tab, end, startCamera }: { call: Call; tab: string; end: () => void; startCamera: boolean }) {
+function callTitle(call: Call) {
+  return (call.kind === "video" ? "Video" : "Voice") + " call with " + call.peer;
+}
+
+function Media({ call, tab, end, back, startCamera }: { call: Call; tab: string; end: () => void; back: () => void; startCamera: boolean }) {
   const [connection, setConnection] = useState<RoomConnection>();
   const [error, setError] = useState("");
   useEffect(() => {
@@ -165,9 +158,13 @@ function Media({ call, tab, end, startCamera }: { call: Call; tab: string; end: 
       }).catch(() => { if (!controller.signal.aborted) setError("Unable to request access to the call."); });
     return () => controller.abort();
   }, [call.id, tab]);
-  if (!connection) return <><p role="status">{error || "Connecting…"}</p><button onClick={end}>End call</button></>;
+  if (!connection) return <>
+    <MeetingHeader title={callTitle(call)} status={error || "Connecting…"} tone={error ? "failed" : "pending"} back={back} />
+    <MeetingPending>{error || "Connecting to the call…"}</MeetingPending>
+    <MeetingControls><MeetingExit action={end} destructive>End call</MeetingExit></MeetingControls>
+  </>;
   return <CallRoom connection={connection}>{(room, join) =>
-    <CallMedia call={call} room={room} end={end} join={join} startCamera={startCamera} canShare={connection.can_share_screen === true} />}</CallRoom>;
+    <CallMedia call={call} room={room} end={end} back={back} join={join} startCamera={startCamera} canShare={connection.can_share_screen === true} />}</CallRoom>;
 }
 
 const statusLabels = { ended: "Call ended", missed: "Missed call", declined: "Call declined", cancelled: "Call cancelled" };
@@ -211,8 +208,7 @@ function CallView({ call, calls, mediaBusy }: { call: Call; calls: ReturnType<ty
       <button onClick={() => setMinimized(false)}>Return to call</button>
       <button onClick={() => calls.action("end")}>End call</button></aside>}
     <section className="call-overlay" aria-label={"SkillConnect " + type + " call"} hidden={minimized}>
-      <header><strong>SkillConnect · {type} call</strong><button onClick={() => setMinimized(true)}>Back to messages</button></header>
-      <Media call={call} tab={calls.tab} end={() => calls.action("end")} startCamera={startCamera} />
+      <Media call={call} tab={calls.tab} back={() => setMinimized(true)} end={() => calls.action("end")} startCamera={startCamera} />
       {calls.error && <p role="alert">{calls.error}</p>}
     </section>
   </>;
