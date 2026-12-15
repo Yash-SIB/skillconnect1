@@ -1,6 +1,7 @@
 import { RoomContext } from "@livekit/components-react";
-import { Room } from "livekit-client";
+import { DisconnectReason, Room, RoomEvent, getLogger } from "livekit-client";
 import { useEffect, useState, type ReactNode } from "react";
+import { createCallRoomDiagnostics, createCallRoomLane } from "../lib/call-room-lifecycle";
 
 export type RoomConnection = { token: string; url: string; can_share_screen?: boolean };
 export type MediaJoinStatus = "joining" | "joined" | "failed";
@@ -17,23 +18,56 @@ export function isRoomConnection(value: unknown): value is RoomConnection {
   }
 }
 
-export function CallRoom({ connection, children }: {
-  connection: RoomConnection; children: (room: Room, status: MediaJoinStatus) => ReactNode;
+const scheduleRoom = createCallRoomLane();
+const loggerName = "skillconnect-call-room";
+
+export function CallRoom({ connection, children, pending }: {
+  connection: RoomConnection; children: (room: Room, status: MediaJoinStatus) => ReactNode; pending: ReactNode;
 }) {
-  const [room] = useState(() => new Room());
-  const [join, setJoin] = useState<MediaJoinStatus>("joining");
-  useEffect(() => {
+  const { url, token } = connection;
+  const [session, setSession] = useState<{ room: Room; url: string; token: string; join: MediaJoinStatus }>();
+  useEffect(() => scheduleRoom(() => {
     let active = true;
-    room.connect(connection.url, connection.token).then(() => {
-      if (active) setJoin("joined");
-    }).catch(() => {
-      if (active) setJoin("failed");
-    });
-    return () => {
-      active = false;
-      for (const publication of room.localParticipant.trackPublications.values()) publication.track?.stop();
-      void room.disconnect(true).catch(() => { /* Capture has already stopped. */ });
+    const room = new Room({ loggerName });
+    const logger = getLogger(loggerName);
+    let reportError = logger.error.bind(logger);
+    const diagnostics = createCallRoomDiagnostics((message, context) => reportError(message, context));
+    // LiveKit rebuilds its named logger when it creates transports and tracks.
+    const originalFactory = logger.methodFactory;
+    logger.methodFactory = (method, level, name) => {
+      const write = originalFactory.call(logger, method, level, name);
+      if (method !== "error") return write;
+      reportError = write;
+      return diagnostics.error;
     };
-  }, [connection, room]);
-  return <RoomContext.Provider value={room}>{children(room, join)}</RoomContext.Provider>;
+    logger.rebuild();
+    const disconnected = (reason?: DisconnectReason) =>
+      diagnostics.disconnected(reason === DisconnectReason.ROOM_DELETED || reason === DisconnectReason.CLIENT_INITIATED);
+    room.on(RoomEvent.Disconnected, disconnected);
+
+    setSession({ room, url, token, join: "joining" });
+    void room.connect(url, token).then(() => {
+      if (active) setSession({ room, url, token, join: "joined" });
+    }, () => {
+      if (active) setSession({ room, url, token, join: "failed" });
+    });
+
+    return async () => {
+      active = false;
+      diagnostics.closing();
+      for (const publication of room.localParticipant.trackPublications.values()) publication.track?.stop();
+      try {
+        await room.dispose();
+      } catch {
+        console.error("LiveKit room cleanup failed.");
+      } finally {
+        room.off(RoomEvent.Disconnected, disconnected);
+        logger.methodFactory = originalFactory;
+        logger.rebuild();
+      }
+    };
+  }), [url, token]);
+
+  if (session?.url !== url || session.token !== token) return pending;
+  return <RoomContext.Provider value={session.room}>{children(session.room, session.join)}</RoomContext.Provider>;
 }

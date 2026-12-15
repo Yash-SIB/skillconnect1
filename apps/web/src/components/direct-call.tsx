@@ -158,12 +158,13 @@ function Media({ call, tab, end, back, startCamera }: { call: Call; tab: string;
       }).catch(() => { if (!controller.signal.aborted) setError("Unable to request access to the call."); });
     return () => controller.abort();
   }, [call.id, tab]);
-  if (!connection) return <>
+  const pending = <>
     <MeetingHeader title={callTitle(call)} status={error || "Connecting…"} tone={error ? "failed" : "pending"} back={back} />
     <MeetingPending>{error || "Connecting to the call…"}</MeetingPending>
     <MeetingControls><MeetingExit action={end} destructive>End call</MeetingExit></MeetingControls>
   </>;
-  return <CallRoom connection={connection}>{(room, join) =>
+  if (!connection) return pending;
+  return <CallRoom connection={connection} pending={pending}>{(room, join) =>
     <CallMedia call={call} room={room} end={end} back={back} join={join} startCamera={startCamera} canShare={connection.can_share_screen === true} />}</CallRoom>;
 }
 

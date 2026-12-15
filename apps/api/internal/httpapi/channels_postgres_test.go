@@ -20,18 +20,19 @@ import (
 )
 
 const (
-	workspace = "99000000-0000-4000-8000-000000000001"
-	organizer = "99000000-0000-4000-8000-000000000002"
-	teammate  = "99000000-0000-4000-8000-000000000003"
-	inactive  = "99000000-0000-4000-8000-000000000004"
-	foreign   = "99000000-0000-4000-8000-000000000005"
+	workspace     = "99000000-0000-4000-8000-000000000001"
+	organizer     = "99000000-0000-4000-8000-000000000002"
+	teammate      = "99000000-0000-4000-8000-000000000003"
+	inactive      = "99000000-0000-4000-8000-000000000004"
+	foreign       = "99000000-0000-4000-8000-000000000005"
+	thirdEmployee = "99000000-0000-4000-8000-000000000007"
 )
 
 type groupVerifier struct{}
 
 func (groupVerifier) Verify(_ context.Context, token string) (auth.Principal, error) {
 	switch token {
-	case organizer, teammate, inactive, foreign:
+	case organizer, teammate, inactive, foreign, thirdEmployee:
 		return auth.Principal{EmployeeID: token, SessionID: "test"}, nil
 	default:
 		return auth.Principal{}, errors.New("denied")
@@ -61,10 +62,10 @@ func TestChannelMembershipAndMeetingsPostgres(t *testing.T) {
 	testdb.Exec(t, ctx, pool, `INSERT INTO workspaces(id,slug,name) VALUES($1,'team','Team'),
         ('99000000-0000-4000-8000-000000000006','other','Other')`, workspace)
 	testdb.Exec(t, ctx, pool, `INSERT INTO users(id,email,display_name,disabled_at) VALUES
-       ($1,'a@example.test','A',NULL),($2,'b@example.test','B',NULL),($3,'c@example.test','C',now()),($4,'d@example.test','D',NULL)`,
-		organizer, teammate, inactive, foreign)
+       ($1,'a@example.test','A',NULL),($2,'b@example.test','B',NULL),($3,'disabled@example.test','Disabled',now()),($4,'d@example.test','D',NULL),($5,'c@example.test','C',NULL)`,
+		organizer, teammate, inactive, foreign, thirdEmployee)
 	testdb.Exec(t, ctx, pool, `INSERT INTO workspace_members(workspace_id,user_id) VALUES($1,$2),($1,$3),($1,$4),
-        ('99000000-0000-4000-8000-000000000006',$5)`, workspace, organizer, teammate, inactive, foreign)
+        ('99000000-0000-4000-8000-000000000006',$5),($1,$6)`, workspace, organizer, teammate, inactive, foreign, thirdEmployee)
 
 	testdb.Exec(t, ctx, pool, `INSERT INTO rbac_assignments(workspace_id,user_id,role_id)
         SELECT workspace_id,$2,id FROM rbac_roles WHERE workspace_id=$1 AND system_key='workspace_owner'`, workspace, organizer)
@@ -165,24 +166,45 @@ func TestChannelMembershipAndMeetingsPostgres(t *testing.T) {
 	if first.CreatedBy == organizer {
 		nonHost = teammate
 	}
-	// Channel owners may also end meetings. A plain member needs to be the organizer.
-	if nonHost == teammate {
-		expect(403, request(nonHost, "POST", meeting+"/end", ""))
-	}
+	expect(403, request(nonHost, "POST", meeting+"/end", ""))
 	independent := request(organizer, "POST", base+"/"+open.ID+"/meetings", `{"kind":"voice"}`)
 	expect(201, independent)
 	if bytes.Contains(independent.Body.Bytes(), []byte(first.ID)) {
 		t.Fatal("room id was reused")
 	}
 	media.closeFails = true
-	expect(202, request(organizer, "POST", meeting+"/end", ""))
+	expect(202, request(first.CreatedBy, "POST", meeting+"/end", ""))
 	queued, err := store.PendingMeetingClosures(ctx)
 	if err != nil || len(queued) != 1 || queued[0] != first.ID {
 		t.Fatalf("closure not persisted: %v %v", queued, err)
 	}
 	expect(409, request(teammate, "POST", meeting+"/token", ""))
 	media.closeFails = false
-	expect(200, request(organizer, "POST", meeting+"/end", ""))
+	expect(200, request(first.CreatedBy, "POST", meeting+"/end", ""))
+	expect(204, member(organizer, "add", thirdEmployee))
+	employees := []string{organizer, teammate, thirdEmployee}
+	for _, host := range employees {
+		response := request(host, "POST", path+"/meetings", `{"kind":"video"}`)
+		expect(201, response)
+		var started service.Meeting
+		if err := json.Unmarshal(response.Body.Bytes(), &started); err != nil || !started.CanEnd || started.CreatedBy != host {
+			t.Fatalf("incorrect organizer response: %+v, %v", started, err)
+		}
+		meetingPath := "/api/v1/meetings/" + started.ID
+		for _, viewer := range employees {
+			if viewer != host {
+				expect(403, request(viewer, "POST", meetingPath+"/end", ""))
+			}
+			response := request(viewer, "GET", path+"/meetings/active", "")
+			expect(200, response)
+			var snapshot struct{ Meeting *service.Meeting }
+			if err := json.Unmarshal(response.Body.Bytes(), &snapshot); err != nil || snapshot.Meeting == nil ||
+				snapshot.Meeting.ID != started.ID || snapshot.Meeting.CanEnd != (viewer == host) {
+				t.Fatalf("incorrect active meeting permissions for %s: %s, %v", viewer, response.Body, err)
+			}
+		}
+		expect(200, request(host, "POST", meetingPath+"/end", ""))
+	}
 	response := request(organizer, "POST", path+"/meetings", `{"kind":"video"}`)
 	expect(201, response)
 	if err := json.Unmarshal(response.Body.Bytes(), &second); err != nil {

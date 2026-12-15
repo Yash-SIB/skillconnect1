@@ -60,6 +60,7 @@ async function browser(executable) {
   let callSignals = 0;
   let meetingSignals = 0;
   let duplicateKeyWarnings = 0;
+  let intentionalAbortErrors = 0;
   let clientErrors = 0;
   let failingMethod;
   let holdingRequest = false;
@@ -81,6 +82,8 @@ async function browser(executable) {
         void call("Fetch.fulfillRequest", { requestId, responseCode: 503 }).then(() => call("Fetch.disable"));
       }
     }
+    if (response.method === "Runtime.consoleAPICalled" && response.params.type === "error" &&
+        response.params.args.some(arg => typeof arg.value === "string" && /DataChannel error on .*User-Initiated Abort/.test(arg.value))) intentionalAbortErrors++;
     if (response.method === "Runtime.exceptionThrown" || (response.method === "Runtime.consoleAPICalled" && response.params.type === "error")) clientErrors++;
     if (response.method === "Runtime.consoleAPICalled" && response.params.args.some(arg => typeof arg.value === "string" && arg.value.includes("two children with the same key"))) duplicateKeyWarnings++;
     if (response.method === "Network.webSocketFrameReceived" &&
@@ -148,7 +151,7 @@ async function browser(executable) {
     await call("Fetch.disable");
   }
   return { run, go, shows, click, call, failNextRequest, holdRequests, resumeRequests,
-    hasHeldRequest: () => heldRequests.size > 0, ownProfilePatches: () => ownProfilePatches, callSignals: () => callSignals, meetingSignals: () => meetingSignals, duplicateKeyWarnings: () => duplicateKeyWarnings, clientErrors: () => clientErrors, close: () => socket.close() };
+    hasHeldRequest: () => heldRequests.size > 0, ownProfilePatches: () => ownProfilePatches, intentionalAbortErrors: () => intentionalAbortErrors, callSignals: () => callSignals, meetingSignals: () => meetingSignals, duplicateKeyWarnings: () => duplicateKeyWarnings, clientErrors: () => clientErrors, close: () => socket.close() };
 }
 
 async function choose(browser) {
@@ -376,9 +379,11 @@ async function runScenarios() {
     await pickDM();
     await renderedConversation(a, "Employee B");
     await until(() => a.run("Boolean(document.querySelector('.composer .tiptap'))"), "DM composer");
+    await choose(b);
+    await renderedConversation(b, "general");
     await send(a, "Direct message from Employee A");
     await until(() => a.shows("Direct message from Employee A"), "real DM message rendered");
-    assert.equal(await b.shows("Direct message from Employee A"), false, "DM stayed out of the active channel");
+    assert.equal(await b.run("[...document.querySelectorAll('.live-conversation-slot:not([hidden]) .message')].some(row => row.innerText.includes('Direct message from Employee A'))"), false, "DM stayed out of the active channel timeline");
     await takeScreenshot(a, "workspace-direct-message.png");
     await until(() => a.run("Boolean(document.querySelector('[aria-label=\"Start voice call\"]'))"), "DM controls");
     const invite = async (kind) => {
@@ -392,6 +397,7 @@ async function runScenarios() {
     const connected = (browser) => until(() => browser.run("Array.from(document.querySelectorAll('.call-caption [role=status]')).some(x=>x.textContent.startsWith('Connected'))"), "both participants connected");
     const audio = (browser) => until(() => browser.run("Array.from(document.querySelectorAll('audio')).some(x=>x.currentTime>0 && x.srcObject?.getAudioTracks().some(t=>t.readyState==='live'))"), "remote audio");
     const end = async () => {
+      await until(() => a.run("Boolean(document.querySelector('.call-overlay:not([hidden]) [aria-label=\"End call\"]:not(:disabled)'))"), "the caller can end the call");
       await action(a,"End call");
       for (const browser of [a,b]) await until(() => browser.shows("Call ended"),"call ended");
       assert.equal(await a.run("Boolean(document.querySelector('.call-overlay'))"),false);
@@ -443,6 +449,7 @@ async function runScenarios() {
       devices.getUserMedia = async (constraints) => {
         const name = (constraints.audio && window.callTestInputErrors.audio) ||
           (constraints.video && window.callTestInputErrors.video);
+        if (name === "SystemDenied") throw new DOMException("Permission denied by system", "NotAllowedError");
         if (name) throw new DOMException("Injected browser capture failure", name);
         const stream = await acquire(constraints);
         window.callTestInputTracks.push(...stream.getTracks());
@@ -457,7 +464,7 @@ async function runScenarios() {
     assert.equal(await a.run("document.querySelector('.call-self video') === null"), true);
     assert.equal(await a.run("document.querySelector('[aria-label=\"Turn camera on\"]').ariaPressed"), "false");
     await action(a, "Turn camera on");
-    await until(() => b.shows("Your camera may be in use by another application."), "camera busy warning");
+    await until(() => b.shows("Your camera may be in use by another application"), "camera busy warning");
     await until(() => b.shows("Microphone access is blocked."), "microphone permission warning");
     assert.equal(await b.shows("Others can't hear you."), true);
     assert.equal(await b.shows("Unable to connect to the call."), false);
@@ -472,6 +479,10 @@ async function runScenarios() {
     assert.equal(await b.shows("Your camera may be in use"), false);
     assert.equal(await b.shows("Microphone access is blocked."), true);
 
+    await b.run("window.callTestInputErrors.audio = 'SystemDenied'");
+    await b.click("Retry microphone");
+    await until(() => b.shows("Microphone access is blocked by your operating system."), "system privacy warning");
+    await connected(b);
     await b.run("delete window.callTestInputErrors.audio");
     await b.click("Retry microphone");
     await audio(a);
@@ -738,17 +749,44 @@ async function runScenarios() {
     await choose(a);
     await a.click("Return to meeting");
     await until(async () => (await seen(a)).length === 3, "meeting remains active after navigating");
+    const abortsBeforeExit = [a,b,c].map(browser => browser.intentionalAbortErrors());
     await b.click("Leave meeting");
     await until(async () => (await seen(a)).length === 2 && (await seen(c)).length === 2, "leaving one employee leaves two active");
+    await until(() => b.run("window.workspaceTestMediaSockets.every(ws => ws.readyState === WebSocket.CLOSED)"), "participant media socket closes");
+    await b.click("Join meeting");
+    await until(async () => (await seen(a)).length === 3 && (await seen(b)).length === 3, "participant rejoins the same meeting");
+    await until(() => screenVisible(b), "rejoined participant sees the existing presentation");
     await a.run("window.previousMeetingSocket = window.workspaceTestMediaSockets.at(-1).url; true");
     await a.click("End meeting");
-    for (const browser of [a,c]) await until(() => browser.run("!document.querySelector('.meeting-overlay')"), "host ends the room");
+    for (const browser of [a,b,c]) await until(() => browser.run("!document.querySelector('.meeting-overlay')"), "host ends the room");
     assert.equal((await readMeeting(a)).meeting, null);
     assert.equal(await a.run("window.testScreenTracks.every(track=>track.readyState==='ended')"), true);
     assert.equal(await c.run("fetch('/api/v1/meetings/" + firstMeeting + "/token', {method:'POST'}).then(r=>r.status)"), 409);
     // Reuse the original SDK signaling address in the fixture browser only. Keep its token out of output.
     await until(() => a.shows("Meeting ended."), "SFU room deletion acknowledged");
     const endedAdmission = await retiredMeetingAdmission(a, "previousMeetingSocket");
+    for (const host of [b,c]) {
+      await Promise.all([a,b,c].map(selectEngineering));
+      await until(() => host.run("Boolean(document.querySelector('[aria-label=\"Start voice meeting\"]:not(:disabled)'))"), "member can organize a meeting");
+      await host.run("document.querySelector('[aria-label=\"Start voice meeting\"]').click()");
+      const guests = [a,b,c].filter(browser => browser !== host);
+      for (const guest of guests) {
+        await until(() => guest.shows("Meeting in progress"), "meeting is visible to guest");
+        await guest.click("Join meeting");
+      }
+      await until(async () => (await seen(host)).length === 3, "all employees in the member-organized room");
+      await until(() => host.shows("End meeting"), "only the organizer can end the meeting");
+      for (const guest of guests) {
+        assert.equal(await guest.shows("End meeting"), false);
+        assert.equal(await guest.shows("Leave meeting"), true);
+      }
+      const active = (await readMeeting(host)).meeting;
+      assert.equal(await a.run("fetch('/api/v1/meetings/" + active.id + "/end', {method:'POST'}).then(r=>r.status)"), 403);
+      assert.equal((await readMeeting(host)).meeting.id, active.id);
+      await host.click("End meeting");
+      for (const browser of [a,b,c]) await until(() => browser.run("!document.querySelector('.meeting-overlay')"), "only the host ends the member-organized room");
+    }
+    assert.deepEqual([a,b,c].map(browser => browser.intentionalAbortErrors()), abortsBeforeExit);
     await selectEngineering(a);
     await until(() => a.run("Boolean(document.querySelector('[aria-label=\"Start voice meeting\"]:not(:disabled)'))"), "new meeting available");
     await a.run("document.querySelector('[aria-label=\"Start voice meeting\"]').click()");

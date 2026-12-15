@@ -16,7 +16,7 @@ import { useCallInput } from "./use-call-input";
 type Adapter = ReturnType<typeof createApiWorkspace>;
 type JoinedMeeting = { meeting: ApiMeeting; channel: string; camera: boolean };
 
-export function useChannelMeeting(adapter: Adapter, selected: string, enabled: boolean, failure: (error: unknown) => void) {
+export function useChannelMeeting(adapter: Adapter, selected: string, enabled: boolean, employeeId: string | undefined, failure: (error: unknown) => void) {
   const [snapshots, setSnapshots] = useState<Record<string, MeetingSnapshot>>({});
   const [joined, setJoined] = useState<JoinedMeeting>();
   const [busy, setBusy] = useState(false);
@@ -35,7 +35,11 @@ export function useChannelMeeting(adapter: Adapter, selected: string, enabled: b
       const snapshot = await adapter.activeMeeting(id, request.signal);
       if (request.signal.aborted) return;
       setSnapshots(current => ({ ...current, [id]: snapshot }));
-      setJoined(current => current?.meeting.conversation_id === id && current.meeting.id !== snapshot.meeting?.id ? undefined : current);
+      setJoined(current => {
+        if (!current || current.meeting.conversation_id !== id) return current;
+        if (current.meeting.id !== snapshot.meeting?.id) return undefined;
+        return current.meeting.can_end === snapshot.meeting.can_end ? current : { ...current, meeting: snapshot.meeting };
+      });
     } catch (issue) {
       if (request.signal.aborted) return;
       failure(issue);
@@ -83,8 +87,10 @@ export function useChannelMeeting(adapter: Adapter, selected: string, enabled: b
     } finally { starting.current = false; setBusy(false); }
   }
 
+  const canEnd = Boolean(joined?.meeting.can_end && joined.meeting.created_by === employeeId);
+
   async function end() {
-    if (!joined || starting.current) return;
+    if (!joined || !canEnd || starting.current) return;
     starting.current = true;
     setBusy(true);
     setError("");
@@ -97,7 +103,7 @@ export function useChannelMeeting(adapter: Adapter, selected: string, enabled: b
     finally { starting.current = false; setBusy(false); }
   }
 
-  return { selected: snapshots[selected], activeChannels: Object.keys(snapshots).filter(id => snapshots[id].meeting), joined, busy, error, notice, enter, end, refresh,
+  return { selected: snapshots[selected], activeChannels: Object.keys(snapshots).filter(id => snapshots[id].meeting), joined, canEnd, busy, error, notice, enter, end, refresh,
     dismiss: () => setNotice(""), leave: () => { setJoined(undefined); setError(""); } };
 }
 
@@ -126,13 +132,13 @@ export function MeetingSurface({ meetings, adapter, failure }: {
   meetings: ReturnType<typeof useChannelMeeting>; adapter: Adapter; failure: (error: unknown) => void;
 }) {
   return meetings.joined ? <MeetingOverlay key={meetings.joined.meeting.id} joined={meetings.joined} adapter={adapter}
-    error={meetings.error} busy={meetings.busy} failure={failure} leave={meetings.leave} end={() => void meetings.end()} /> :
+    error={meetings.error} busy={meetings.busy} canEnd={meetings.canEnd} failure={failure} leave={meetings.leave} end={() => void meetings.end()} /> :
     (meetings.notice || meetings.error) && <aside className="call-toast" role="status">{meetings.notice || meetings.error}
       {meetings.notice && <button onClick={meetings.dismiss}>Dismiss</button>}</aside>;
 }
 
-function MeetingOverlay({ joined, adapter, leave, end, busy, error, failure }: {
-  joined: JoinedMeeting; adapter: Adapter; leave: () => void; end: () => void; busy: boolean; error: string;
+function MeetingOverlay({ joined, adapter, leave, end, canEnd, busy, error, failure }: {
+  joined: JoinedMeeting; adapter: Adapter; leave: () => void; end: () => void; canEnd: boolean; busy: boolean; error: string;
   failure: (error: unknown) => void;
 }) {
   const [hidden, setHidden] = useState(false);
@@ -141,7 +147,9 @@ function MeetingOverlay({ joined, adapter, leave, end, busy, error, failure }: {
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const request = new AbortController();
-    adapter.meetingToken(joined.meeting.id, isRoomConnection, request.signal).then(setConnection, issue => {
+    adapter.meetingToken(joined.meeting.id, isRoomConnection, request.signal).then(value => {
+      if (!request.signal.aborted) setConnection(value);
+    }, issue => {
       if (!request.signal.aborted) { failure(issue); setTokenError("Could not join this meeting."); }
     });
     return () => request.abort();
@@ -150,23 +158,24 @@ function MeetingOverlay({ joined, adapter, leave, end, busy, error, failure }: {
   const back = () => setHidden(true);
   const exit = <>
     <MeetingExit action={leave}>Leave meeting</MeetingExit>
-    {joined.meeting.can_end && <MeetingExit action={end} disabled={busy} destructive>End meeting</MeetingExit>}
+    {canEnd && <MeetingExit action={end} disabled={busy} destructive>End meeting</MeetingExit>}
+  </>;
+  const pending = <>
+    <MeetingHeader title={meetingTitle(joined)} organizer={joined.meeting.organizer} back={back}
+      status={tokenError || "Joining meeting…"} tone={tokenError ? "failed" : "pending"} />
+    <MeetingPending>{tokenError || "Connecting to the meeting…"}
+      {tokenError && <button type="button" onClick={() => { setTokenError(""); setAttempt(value => value + 1); }}>Retry join</button>}
+    </MeetingPending>
+    <MeetingControls>{exit}</MeetingControls>
   </>;
   return <>
     {hidden && <aside className="call-toast" aria-label="Current meeting">#{joined.channel}
       <button onClick={() => setHidden(false)}>Return to meeting</button>
       <button onClick={leave}>Leave meeting</button></aside>}
     <section className="call-overlay meeting-overlay" aria-label="Channel meeting" hidden={hidden}>
-      {connection ? <CallRoom connection={connection}>{(room, status) =>
+      {connection ? <CallRoom connection={connection} pending={pending}>{(room, status) =>
         <MeetingMedia room={room} status={status} joined={joined} canShare={connection.can_share_screen === true} back={back} exit={exit} />
-      }</CallRoom> : <>
-        <MeetingHeader title={meetingTitle(joined)} organizer={joined.meeting.organizer} back={back}
-          status={tokenError || "Joining meeting…"} tone={tokenError ? "failed" : "pending"} />
-        <MeetingPending>{tokenError || "Connecting to the meeting…"}
-          {tokenError && <button type="button" onClick={() => { setTokenError(""); setAttempt(value => value + 1); }}>Retry join</button>}
-        </MeetingPending>
-        <MeetingControls>{exit}</MeetingControls>
-      </>}
+      }</CallRoom> : pending}
       {error && <p role="alert">{error}</p>}
     </section>
   </>;

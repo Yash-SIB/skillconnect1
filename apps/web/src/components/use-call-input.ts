@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ConnectionState, RoomEvent, Track, TrackEvent, type Room, type TrackPublication } from "livekit-client";
-import { deviceWarning, isInputLive, type CallDevice } from "../lib/call-device";
+import { deviceWarning, isInputLive, readInputPermission, type CallDevice } from "../lib/call-device";
 
 export function useCallInput(room: Room, device: CallDevice, publication: TrackPublication | undefined, autoStart: boolean) {
   const [warning, setWarning] = useState("");
@@ -31,7 +31,11 @@ export function useCallInput(room: Room, device: CallDevice, publication: TrackP
       }
       setWarning(enable && (!updated || !isInputLive(updated)) ? deviceWarning(device, undefined) : "");
     } catch (error) {
-      if (mounted.current) setWarning(deviceWarning(device, error, enable));
+      if (!mounted.current) return;
+      const permission = enable ? await readInputPermission(device, error, navigator.permissions) : undefined;
+      if (mounted.current && room.state !== ConnectionState.Disconnected) {
+        setWarning(deviceWarning(device, error, enable, permission));
+      }
     } finally {
       busy.current = false;
       if (mounted.current) {
@@ -60,6 +64,7 @@ export function useCallInput(room: Room, device: CallDevice, publication: TrackP
   useEffect(() => {
     if (!track) return;
     const ended = () => {
+      if (room.state === ConnectionState.Disconnected) return;
       refreshTrack(value => value + 1);
       setWarning(deviceWarning(device, { name: "DeviceDisconnected" }));
     };
@@ -69,7 +74,7 @@ export function useCallInput(room: Room, device: CallDevice, publication: TrackP
     };
     track.on(TrackEvent.Ended, ended).on(TrackEvent.Restarted, restarted);
     return () => { track.off(TrackEvent.Ended, ended).off(TrackEvent.Restarted, restarted); };
-  }, [device, publication, track]);
+  }, [device, publication, room, track]);
 
   const enabled = Boolean(publication && isInputLive(publication));
   return { enabled, pending, warning, toggle: () => void change(!enabled), retry: () => void change(true) };

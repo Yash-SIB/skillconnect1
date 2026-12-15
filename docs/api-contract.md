@@ -212,7 +212,7 @@ The existing members route lists active members. Active channel creators and cha
 | POST /api/v1/conversations/{id}/meetings | JSON kind voice or video | 201 with the new meeting, or 200 with the current meeting |
 | GET /api/v1/conversations/{id}/meetings/active | Empty | 200 with available and meeting, where meeting can be null |
 | POST /api/v1/meetings/{id}/token | Empty | 200 with url and a short-lived token |
-| POST /api/v1/meetings/{id}/end | Empty | 200 with room_closed true, or 202 with room_closed false and durable closure retries |
+| POST /api/v1/meetings/{id}/end | Empty | Organizer with `meeting.end` only. Returns 200 with room_closed true, or 202 with room_closed false and durable closure retries. Other active channel members receive 403. |
 
 The meeting snapshot has id, conversation_id, kind, created_by, organizer, created_at, and can_end. All routes check active membership in the channel and workspace. Meeting start and admission serialize with member removal and end. A meeting token grants at most a two-minute admission window to the server-selected room. Voice grants allow microphone publication. Video grants also allow camera publication. Both require a separate screen-sharing grant to publish screen video. Both allow subscription. Ending requires organizer or channel-management permission. Leaving media is a local disconnect.
 

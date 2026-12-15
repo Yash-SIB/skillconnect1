@@ -11,10 +11,9 @@ import (
 
 const meetingColumns = "m.id::text,m.conversation_id::text,m.workspace_id::text,m.kind,m.created_by::text,u.display_name,m.created_at,m.ended_at"
 
-func readMeeting(row pgx.Row, employee string, admin bool) (service.Meeting, error) {
+func readMeeting(row pgx.Row) (service.Meeting, error) {
 	var m service.Meeting
 	err := row.Scan(&m.ID, &m.ConversationID, &m.WorkspaceID, &m.Kind, &m.CreatedBy, &m.Organizer, &m.CreatedAt, &m.EndedAt)
-	m.CanEnd = admin || m.CreatedBy == employee
 	return m, err
 }
 
@@ -36,12 +35,8 @@ func (r Messaging) ChannelMeeting(ctx context.Context, actor, channel, kind stri
 			}
 			return err
 		}
-		canManage, err := authz.Conversation(ctx, tx, actor, channel, "meeting.manage")
-		if err != nil {
-			return err
-		}
 		query := "SELECT " + meetingColumns + " FROM channel_meetings m JOIN users u ON u.id=m.created_by WHERE m.conversation_id=$1 AND m.ended_at IS NULL"
-		meeting, err := readMeeting(tx.QueryRow(ctx, query, channel), actor, canManage)
+		meeting, err := readMeeting(tx.QueryRow(ctx, query, channel))
 		if errors.Is(err, pgx.ErrNoRows) {
 			if kind == "" {
 				return nil
@@ -50,12 +45,19 @@ func (r Messaging) ChannelMeeting(ctx context.Context, actor, channel, kind stri
 				return err
 			}
 			created = true
-			meeting, err = readMeeting(tx.QueryRow(ctx, query, channel), actor, canManage)
+			meeting, err = readMeeting(tx.QueryRow(ctx, query, channel))
 		}
-		if err == nil {
-			result = &meeting
+		if err != nil {
+			return err
 		}
-		return err
+		if meeting.CreatedBy == actor {
+			meeting.CanEnd, err = authz.Conversation(ctx, tx, actor, channel, "meeting.end")
+			if err != nil {
+				return err
+			}
+		}
+		result = &meeting
+		return nil
 	})
 	return result, created, err
 }
@@ -74,11 +76,7 @@ func (r Messaging) meetingOperation(ctx context.Context, actor, id string, run f
 		if _, err := lockChannel(ctx, tx, actor, channel, true); err != nil {
 			return err
 		}
-		canManage, err := authz.Conversation(ctx, tx, actor, channel, "meeting.manage")
-		if err != nil {
-			return err
-		}
-		meeting, err = readMeeting(tx.QueryRow(ctx, "SELECT "+meetingColumns+" FROM channel_meetings m JOIN users u ON u.id=m.created_by WHERE m.id=$1 FOR UPDATE OF m", id), actor, canManage)
+		meeting, err = readMeeting(tx.QueryRow(ctx, "SELECT "+meetingColumns+" FROM channel_meetings m JOIN users u ON u.id=m.created_by WHERE m.id=$1 FOR UPDATE OF m", id))
 		if err != nil {
 			return err
 		}
@@ -119,11 +117,11 @@ func (r Messaging) GrantMeeting(ctx context.Context, actor, id string, prepare f
 
 func (r Messaging) EndMeeting(ctx context.Context, actor, id string) (service.Meeting, error) {
 	return r.meetingOperation(ctx, actor, id, func(tx pgx.Tx, m service.Meeting) error {
+		if m.CreatedBy != actor {
+			return service.ErrForbidden
+		}
 		if err := authz.RequireConversation(ctx, tx, actor, m.ConversationID, "meeting.end"); err != nil {
 			return err
-		}
-		if !m.CanEnd {
-			return service.ErrForbidden
 		}
 		if m.EndedAt != nil {
 			return nil

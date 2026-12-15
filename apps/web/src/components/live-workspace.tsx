@@ -264,7 +264,7 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
     ? items.value.map(item => displayConversation(item, people[item.id]?.size ? people[item.id] : dmNames)) : [], [dmNames, items, people]);
   const conversation = conversations.find(({ id }) => id === selected) ?? conversations[0];
   const channelId = conversation && !conversation.person ? conversation.id : "";
-  const meetings = useChannelMeeting(adapter, channelId, realtimeEnabled && !expired, checkSession);
+  const meetings = useChannelMeeting(adapter, channelId, realtimeEnabled && !expired, account.profile?.id, checkSession);
   const refreshMeeting = meetings.refresh;
   const refreshConversations = useCallback(() => setAttempt(value => value + 1), []);
   const dmBusy = calls.call?.status === "ringing" || calls.call?.status === "accepted";
