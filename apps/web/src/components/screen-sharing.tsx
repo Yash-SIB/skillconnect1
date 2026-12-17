@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTracks, VideoTrack } from "@livekit/components-react";
 import { ConnectionState, Track, type Room } from "livekit-client";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { ScreenShareIcon, ScreenShareOffIcon } from "@hugeicons/core-free-icons";
+import { MaximizeScreenIcon, MinimizeScreenIcon, ScreenShareIcon, ScreenShareOffIcon } from "@hugeicons/core-free-icons";
 
 export function useScreenSharing(room: Room, connected: boolean, allowed: boolean) {
   const shares = useTracks([Track.Source.ScreenShare], { onlySubscribed: true })
@@ -49,7 +49,8 @@ export type Sharing = ReturnType<typeof useScreenSharing>;
 export function ScreenShareButton({ sharing }: { sharing: Sharing }) {
   if (!sharing.allowed && !sharing.active) return null;
   return <button type="button" className="screen-share-button" aria-pressed={sharing.active}
-    title={sharing.supported ? undefined : "This browser does not support screen sharing"}
+    title={!sharing.supported ? "This browser does not support screen sharing" :
+      sharing.active ? "Stop sharing your screen" : "Start sharing your screen"}
     disabled={sharing.pending || (!sharing.active && (!sharing.connected || !sharing.supported))}
     onClick={() => void sharing.toggle()}>
     <HugeiconsIcon icon={sharing.active ? ScreenShareOffIcon : ScreenShareIcon} size={20} aria-hidden="true" />
@@ -63,13 +64,42 @@ export function ScreenShareFeedback({ sharing }: { sharing: Sharing }) {
   return null;
 }
 
-export function SharedScreens({ sharing }: { sharing: Sharing }) {
-  if (!sharing.shares.length) return null;
-  return <section className="screen-presentations" aria-label="Shared screens">
-    {sharing.shares.map(track => <figure key={track.publication.trackSid}>
-      <VideoTrack trackRef={track} muted={track.participant.isLocal} />
-      <figcaption>{track.participant.isLocal ? "You are sharing your screen" :
-        (track.participant.name || "Participant") + " is sharing their screen"}</figcaption>
-    </figure>)}
+function presenterStatus(track: Sharing["shares"][number]) {
+  return track.participant.isLocal ? "You are sharing your screen" :
+    (track.participant.name || "Participant") + " is sharing their screen";
+}
+
+export function SharedScreens({ shares }: { shares: Sharing["shares"] }) {
+  const [expanded, setExpanded] = useState(false);
+  const feedsId = useId();
+  const toggle = useRef<HTMLButtonElement>(null);
+  const multiple = shares.length > 1;
+  const label = expanded ? "Collapse presentation" : "Expand presentation";
+
+  return <section className="screen-presentations" aria-label="Shared screens" data-expanded={expanded}
+    onKeyDown={event => {
+      if (event.key !== "Escape" || !expanded || event.defaultPrevented) return;
+      event.preventDefault();
+      setExpanded(false);
+      toggle.current?.focus();
+    }}>
+    <header className="presentation-header">
+      <p className="presentation-status" role="status">
+        <HugeiconsIcon icon={ScreenShareIcon} size={18} aria-hidden="true" />
+        <span>{multiple ? shares.length + " screens are being shared" : presenterStatus(shares[0])}</span>
+      </p>
+      <button ref={toggle} type="button" className="presentation-toggle" aria-label={label} title={label}
+        aria-expanded={expanded} aria-controls={feedsId} onClick={() => setExpanded(value => !value)}>
+        <HugeiconsIcon icon={expanded ? MinimizeScreenIcon : MaximizeScreenIcon} size={18} aria-hidden="true" />
+        {expanded ? "Collapse" : "Expand"}
+      </button>
+    </header>
+    <div className="presentation-feeds" id={feedsId} tabIndex={multiple ? 0 : undefined}
+      role={multiple ? "group" : undefined} aria-label={multiple ? "Active screen shares" : undefined}>
+      {shares.map(track => <figure key={track.publication.trackSid}>
+        <VideoTrack trackRef={track} muted={track.participant.isLocal} />
+        {multiple && <figcaption>{presenterStatus(track)}</figcaption>}
+      </figure>)}
+    </div>
   </section>;
 }

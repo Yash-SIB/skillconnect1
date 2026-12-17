@@ -127,7 +127,7 @@ function CallMedia({ call, end, back, room, join, startCamera, canShare }: {
         {video && remote ? <><VideoTrack trackRef={remote} /><span className="call-peer-label">{call.peer}</span></> :
           <div className="call-identity"><Face name={call.peer} /><strong>{call.peer}</strong>
             {failed && <small>{status}</small>}</div>}
-        {video && <figure className="call-self">
+        {(video || sharing.shares.length > 0) && <figure className="call-self">
           {local ? <VideoTrack trackRef={local} muted /> : <Face name={me} />}<figcaption>You</figcaption>
         </figure>}
       </div>

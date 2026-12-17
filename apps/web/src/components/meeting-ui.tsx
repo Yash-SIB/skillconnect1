@@ -36,9 +36,14 @@ export function Face({ name }: { name: string }) {
 }
 
 export function MeetingStage({ sharing, children }: { sharing: Sharing; children: ReactNode }) {
-  return <div className="meeting-body" data-presenting={sharing.shares.length > 0}>
-    <SharedScreens sharing={sharing} />
-    {children}
+  const presenting = sharing.shares.length > 0;
+  return <div className="meeting-body" data-presenting={presenting}>
+    {presenting && <SharedScreens shares={sharing.shares} />}
+    <div className="meeting-participants" role={presenting ? "region" : undefined} aria-label={presenting ? "Participants" : undefined}>
+      {presenting && <p className="presentation-participants-label" aria-hidden="true">Participants</p>}
+      <div className="meeting-participant-stage" tabIndex={presenting ? 0 : undefined}
+        role={presenting ? "group" : undefined} aria-label={presenting ? "Participant tiles" : undefined}>{children}</div>
+    </div>
   </div>;
 }
 

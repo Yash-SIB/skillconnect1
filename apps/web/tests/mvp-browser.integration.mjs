@@ -61,6 +61,7 @@ async function browser(executable) {
   let meetingSignals = 0;
   let duplicateKeyWarnings = 0;
   let intentionalAbortErrors = 0;
+  let publisherCloseErrors = 0;
   let clientErrors = 0;
   let failingMethod;
   let holdingRequest = false;
@@ -84,6 +85,8 @@ async function browser(executable) {
     }
     if (response.method === "Runtime.consoleAPICalled" && response.params.type === "error" &&
         response.params.args.some(arg => typeof arg.value === "string" && /DataChannel error on .*User-Initiated Abort/.test(arg.value))) intentionalAbortErrors++;
+    if (response.method === "Runtime.consoleAPICalled" && response.params.type === "error" &&
+        response.params.args.some(arg => typeof arg.value === "string" && /publisher data channel '[A-Z_]+' closed unexpectedly/.test(arg.value))) publisherCloseErrors++;
     if (response.method === "Runtime.exceptionThrown" || (response.method === "Runtime.consoleAPICalled" && response.params.type === "error")) clientErrors++;
     if (response.method === "Runtime.consoleAPICalled" && response.params.args.some(arg => typeof arg.value === "string" && arg.value.includes("two children with the same key"))) duplicateKeyWarnings++;
     if (response.method === "Network.webSocketFrameReceived" &&
@@ -120,6 +123,13 @@ async function browser(executable) {
     if (window.workspaceTestSockets) return;
     window.workspaceTestSockets = [];
     window.workspaceTestMediaSockets = [];
+    window.workspaceTestPublisherChannels = [];
+    const createDataChannel = RTCPeerConnection.prototype.createDataChannel;
+    RTCPeerConnection.prototype.createDataChannel = function (...args) {
+      const channel = createDataChannel.apply(this, args);
+      window.workspaceTestPublisherChannels.push(channel);
+      return channel;
+    };
     window.WebSocket = class extends WebSocket {
       constructor(url, ...protocols) {
         const path = new URL(url, location.href).pathname;
@@ -151,7 +161,7 @@ async function browser(executable) {
     await call("Fetch.disable");
   }
   return { run, go, shows, click, call, failNextRequest, holdRequests, resumeRequests,
-    hasHeldRequest: () => heldRequests.size > 0, ownProfilePatches: () => ownProfilePatches, intentionalAbortErrors: () => intentionalAbortErrors, callSignals: () => callSignals, meetingSignals: () => meetingSignals, duplicateKeyWarnings: () => duplicateKeyWarnings, clientErrors: () => clientErrors, close: () => socket.close() };
+    hasHeldRequest: () => heldRequests.size > 0, ownProfilePatches: () => ownProfilePatches, intentionalAbortErrors: () => intentionalAbortErrors, publisherCloseErrors: () => publisherCloseErrors, callSignals: () => callSignals, meetingSignals: () => meetingSignals, duplicateKeyWarnings: () => duplicateKeyWarnings, clientErrors: () => clientErrors, close: () => socket.close() };
 }
 
 async function choose(browser) {
@@ -227,6 +237,75 @@ async function retiredMeetingAdmission(browser, socketField) {
       }
     };
   })).toString() + ")(" + JSON.stringify(socketField) + ")");
+}
+
+async function installScreenCapture(client, cancelFirst) {
+  await client.run("(" + ((cancelFirst) => {
+    window.testScreenTracks = [];
+    window.testCancelShare = cancelFirst;
+    navigator.mediaDevices.getDisplayMedia = async () => {
+      if (window.testCancelShare) throw new DOMException("Cancelled", "NotAllowedError");
+      const canvas = document.createElement("canvas");
+      canvas.width = 640;
+      canvas.height = 360;
+      const stream = canvas.captureStream(12);
+      const track = stream.getVideoTracks()[0];
+      window.testScreenTracks.push(track);
+      const ctx = canvas.getContext("2d");
+      let frame = 0;
+      const tick = setInterval(() => {
+        if (track.readyState === "ended") return clearInterval(tick);
+        ctx.fillStyle = frame++ % 2 === 0 ? "#29bce5" : "#191e23";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }, 70);
+      return stream;
+    };
+  }).toString() + ")(" + JSON.stringify(cancelFirst) + ")");
+}
+
+const screenVisible = client => client.run("[...document.querySelectorAll('.screen-presentations video')].some(video => video.videoWidth > 0 && video.currentTime > 0)");
+const isExpanded = client => client.run("document.querySelector('.presentation-toggle')?.getAttribute('aria-expanded') === 'true'");
+const togglePresentation = client => client.run("document.querySelector('.presentation-toggle').click()");
+
+async function verifyPresentationLayout(viewer, otherViewer) {
+  await until(() => screenVisible(viewer), "presentation plays");
+  await until(() => viewer.run("[...document.querySelectorAll('.call-overlay audio')].some(audio => audio.currentTime > 0)"), "remote audio plays through presentation");
+  const before = await viewer.run("(" + (() => {
+    const screen = document.querySelector(".presentation-feeds");
+    const gallery = document.querySelector(".meeting-participants");
+    const video = screen.querySelector("video");
+    const audio = [...document.querySelectorAll(".call-overlay audio")].find(audio => audio.currentTime > 0);
+    const bound = screen.getBoundingClientRect();
+    const cameras = [...gallery.querySelectorAll("video")].map(element => [element, element.srcObject]);
+    window.presentationFixture = { video, stream: video.srcObject, audio, audioStream: audio.srcObject, cameras };
+    return { area: bound.width * bound.height, sockets: window.workspaceTestMediaSockets.length, time: video.currentTime, audioTime: audio.currentTime };
+  }).toString() + ")()");
+  assert.equal(await isExpanded(viewer), false);
+  assert.equal(await isExpanded(otherViewer), false);
+  await viewer.call("Page.bringToFront");
+  assert.equal(await viewer.run("document.querySelector('.presentation-toggle').focus(); document.activeElement === document.querySelector('.presentation-toggle')"), true);
+  await viewer.call("Input.dispatchKeyEvent", { type: "keyDown", key: " ", code: "Space", windowsVirtualKeyCode: 32, text: " " });
+  await viewer.call("Input.dispatchKeyEvent", { type: "keyUp", key: " ", code: "Space", windowsVirtualKeyCode: 32 });
+  await until(() => isExpanded(viewer), "keyboard expands the local presentation");
+  assert.equal(await isExpanded(otherViewer), false, "expansion does not change another employee's layout");
+  await until(() => viewer.run("(" + ((baseline) => {
+    const screen = document.querySelector(".presentation-feeds").getBoundingClientRect();
+    const gallery = document.querySelector(".meeting-participants");
+    const { video, stream, audio, audioStream, cameras } = window.presentationFixture;
+    const dock = document.querySelector(".call-dock").getBoundingClientRect();
+    return screen.width * screen.height > baseline.area && getComputedStyle(gallery).display === "none" &&
+      dock.top >= screen.bottom && dock.bottom <= innerHeight &&
+      video.srcObject === stream && video.currentTime > baseline.time &&
+      audio.srcObject === audioStream && audio.currentTime > baseline.audioTime &&
+      cameras.every(([element, media]) => element.isConnected && element.srcObject === media);
+  }).toString() + ")(" + JSON.stringify(before) + ")"), "expanded stage retains audio, camera streams, and screen playback");
+  await viewer.call("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await viewer.call("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await until(async () => !await isExpanded(viewer), "Escape restores the participant layout");
+  assert.equal(await viewer.run("document.activeElement === document.querySelector('.presentation-toggle')"), true);
+  assert.equal(await viewer.run("window.workspaceTestMediaSockets.length"), before.sockets);
+  assert.equal(await viewer.run("window.presentationFixture.video === document.querySelector('.presentation-feeds video')"), true);
+  assert.equal(await viewer.run("getComputedStyle(document.querySelector('.meeting-participants')).display !== 'none'"), true);
 }
 
 async function takeScreenshot(browser, name, viewport = { width: 1440, height: 960, mobile: false }) {
@@ -427,6 +506,17 @@ async function runScenarios() {
     await until(() => a.run("Boolean(document.querySelector('[aria-label=\"Unmute microphone\"]'))"),"microphone muted");
     await action(a,"Unmute microphone");
     await until(() => a.run("Boolean(document.querySelector('[aria-label=\"Mute microphone\"]'))"),"microphone restored");
+    await installScreenCapture(a, false);
+    await a.click("Share screen");
+    await verifyPresentationLayout(b, a);
+    assert.equal(await b.run("document.querySelector('.call-self figcaption')?.textContent"), "You");
+    assert.equal(await b.shows("Stop sharing"), false, "remote participant cannot stop the presenter");
+    await togglePresentation(a);
+    await until(() => isExpanded(a), "voice presenter can expand");
+    assert.equal(await isExpanded(b), false);
+    assert.equal(await a.run("window.testScreenTracks.length"), 1);
+    await a.click("Stop sharing");
+    await until(() => b.run("document.querySelector('.meeting-body').dataset.presenting === 'false'"), "voice call restores the avatar stage");
     await a.click("Back to messages");
     await until(() => a.shows("Return to call"),"minimized call");
     await choose(a);
@@ -592,28 +682,7 @@ async function runScenarios() {
     assert.equal(await hasDM(a, "Employee C"), 1);
     assert.equal(await hasDM(c, "Employee A"), 1);
 
-    await a.run("(" + (() => {
-      window.testScreenTracks = [];
-      window.testCancelShare = true;
-      navigator.mediaDevices.getDisplayMedia = async () => {
-        if (window.testCancelShare) throw new DOMException("Cancelled", "NotAllowedError");
-        const canvas = document.createElement("canvas");
-        canvas.width = 640;
-        canvas.height = 360;
-        const stream = canvas.captureStream(12);
-        const track = stream.getVideoTracks()[0];
-        window.testScreenTracks.push(track);
-        const ctx = canvas.getContext("2d");
-        let frame = 0;
-        const tick = setInterval(() => {
-          if (track.readyState === "ended") return clearInterval(tick);
-          ctx.fillStyle = frame++ % 2 === 0 ? "#29bce5" : "#191e23";
-          ctx.fillRect(0, 0, canvas.width, canvas.height);
-        }, 70);
-        return stream;
-      };
-    }).toString() + ")()");
-    const screenVisible = client => client.run("Array.from(document.querySelectorAll('.screen-presentations video')).some(video=>video.videoWidth>0 && video.currentTime>0)");
+    await installScreenCapture(a, true);
     const screenGone = client => client.run("!document.querySelector('.screen-presentations video')");
     const connected = client => client.run("document.querySelector('.call-caption [role=status]')?.textContent.startsWith('Connected')");
     await a.run("document.querySelector('[aria-label=\"Start video call\"]').click()");
@@ -629,6 +698,9 @@ async function runScenarios() {
     await a.click("Share screen");
     await until(() => screenVisible(c), "synthetic screen video plays in direct call");
     await until(() => c.shows("Employee A is sharing their screen"), "direct presenter is named");
+    await verifyPresentationLayout(c, a);
+    assert.equal(await a.shows("You are sharing your screen"), true);
+    assert.equal(await a.run("window.testScreenTracks.length"), 1);
     const signalingConnections = await a.run("window.workspaceTestMediaSockets.length");
     await a.run("window.workspaceTestMediaSockets.at(-1).close(4000, 'test reconnect')");
     await until(() => a.run("window.workspaceTestMediaSockets.length > " + signalingConnections), "LiveKit signaling reconnects");
@@ -718,12 +790,26 @@ async function runScenarios() {
     await until(() => b.run("(" + (() => {
       const body = document.querySelector(".meeting-body");
       const screen = body.querySelector(".screen-presentations").getBoundingClientRect();
-      const gallery = body.querySelector(".meeting-grid").getBoundingClientRect();
-      return body.dataset.presenting === "true" && screen.height > gallery.height && screen.bottom <= gallery.top &&
+      const gallery = body.querySelector(".meeting-participants").getBoundingClientRect();
+      return body.dataset.presenting === "true" && screen.width * screen.height > gallery.width * gallery.height &&
+        (screen.bottom <= gallery.top || screen.right <= gallery.left) &&
         getComputedStyle(body.querySelector(".screen-presentations video")).objectFit === "contain" &&
         window.testMeetingCameras.every(video => video.isConnected);
     }).toString() + ")()"), "presentation takes the primary stage without replacing cameras");
     await Promise.all([b,c].map(client => until(() => client.shows("Employee A is sharing their screen"), "group presenter is named")));
+    await b.call("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await verifyPresentationLayout(b, a);
+    assert.equal(await isExpanded(c), false);
+    assert.equal(await b.shows("End meeting"), false);
+    assert.equal(await a.shows("End meeting"), true);
+    assert.equal(await b.shows("Stop sharing"), false);
+    assert.equal(await a.shows("Stop sharing"), true);
+    await togglePresentation(b);
+    await until(() => isExpanded(b), "Expand button opens the presentation");
+    await takeScreenshot(b, "channel-screen-expanded.png", { width: 1440, height: 900, mobile: false });
+    await togglePresentation(b);
+    await until(async () => !await isExpanded(b), "Collapse button restores the rail");
+    await b.call("Emulation.clearDeviceMetricsOverride");
     await takeScreenshot(b, "channel-screen-presentation.png", { width: 1440, height: 900, mobile: false });
     await b.call("Emulation.setDeviceMetricsOverride", { width: 360, height: 400, deviceScaleFactor: 1, mobile: false });
     await until(() => b.run("(" + (() => {
@@ -733,12 +819,16 @@ async function runScenarios() {
       return innerWidth === 360 && overlay.scrollWidth <= innerWidth && body.bottom <= dock.top &&
         dock.bottom <= innerHeight && dock.left >= 0 && dock.right <= innerWidth;
     }).toString() + ")()"), "presentation and meeting controls fit a short mobile viewport");
+    await verifyPresentationLayout(b, c);
+    await togglePresentation(b);
+    await until(() => isExpanded(b), "presentation is expanded when browser capture ends");
     await b.call("Emulation.clearDeviceMetricsOverride");
     await a.run("const track=window.testScreenTracks.at(-1); track.stop(); track.dispatchEvent(new Event('ended'))");
     await Promise.all([a,b,c].map(client => until(() => screenGone(client), "native-ended screen disappears")));
     await until(() => b.run("document.querySelector('.meeting-body').dataset.presenting === 'false' && window.testMeetingCameras.every(video => video.isConnected)"), "gallery returns with existing camera elements");
     await a.click("Share screen");
     await Promise.all([b,c].map(client => until(() => screenVisible(client), "group screen restarts")));
+    assert.equal(await isExpanded(b), false, "a new share starts in the normal layout");
     const firstMeeting = (await readMeeting(a)).meeting.id;
     const control = (browser, label) => browser.run("document.querySelector('.meeting-overlay [aria-label=\"" + label + "\"]:not(:disabled)')?.click()");
     await control(b, "Mute microphone");
@@ -749,12 +839,27 @@ async function runScenarios() {
     await choose(a);
     await a.click("Return to meeting");
     await until(async () => (await seen(a)).length === 3, "meeting remains active after navigating");
+    const dataTrackIsOpen = () => b.run("window.workspaceTestPublisherChannels.some(channel => channel.label === '_data_track' && channel.readyState === 'open')");
+    await until(dataTrackIsOpen, "publisher data-track channel is open");
+    const closeErrors = b.publisherCloseErrors();
+    await b.run("window.workspaceTestPublisherChannels.find(channel => channel.label === '_data_track' && channel.readyState === 'open').close()");
+    await until(() => b.publisherCloseErrors() === closeErrors + 1, "an active publisher channel failure reaches the logger");
+    assert.equal(await connected(b), true, "the media room survives the isolated channel failure");
+    await until(() => screenVisible(b), "screen playback survives the isolated channel failure");
+
     const abortsBeforeExit = [a,b,c].map(browser => browser.intentionalAbortErrors());
+    const closesBeforeExit = [a,b,c].map(browser => browser.publisherCloseErrors());
     await b.click("Leave meeting");
     await until(async () => (await seen(a)).length === 2 && (await seen(c)).length === 2, "leaving one employee leaves two active");
     await until(() => b.run("window.workspaceTestMediaSockets.every(ws => ws.readyState === WebSocket.CLOSED)"), "participant media socket closes");
     await b.click("Join meeting");
+    await until(() => b.shows("Leave meeting"), "rapid join exposes the exit control");
+    await b.click("Leave meeting");
+    await until(() => b.run("!document.querySelector('.meeting-overlay')"), "rapid leave removes the pending room");
+    await b.click("Join meeting");
     await until(async () => (await seen(a)).length === 3 && (await seen(b)).length === 3, "participant rejoins the same meeting");
+    await until(dataTrackIsOpen, "rejoin restores the publisher data-track channel");
+    assert.equal(await b.run("window.workspaceTestMediaSockets.filter(ws => ws.readyState === WebSocket.OPEN).length"), 1);
     await until(() => screenVisible(b), "rejoined participant sees the existing presentation");
     await a.run("window.previousMeetingSocket = window.workspaceTestMediaSockets.at(-1).url; true");
     await a.click("End meeting");
@@ -787,6 +892,7 @@ async function runScenarios() {
       for (const browser of [a,b,c]) await until(() => browser.run("!document.querySelector('.meeting-overlay')"), "only the host ends the member-organized room");
     }
     assert.deepEqual([a,b,c].map(browser => browser.intentionalAbortErrors()), abortsBeforeExit);
+    assert.deepEqual([a,b,c].map(browser => browser.publisherCloseErrors()), closesBeforeExit);
     await selectEngineering(a);
     await until(() => a.run("Boolean(document.querySelector('[aria-label=\"Start voice meeting\"]:not(:disabled)'))"), "new meeting available");
     await a.run("document.querySelector('[aria-label=\"Start voice meeting\"]').click()");

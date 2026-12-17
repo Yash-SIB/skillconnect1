@@ -35,18 +35,28 @@ export function createCallRoomDiagnostics(report: Report) {
       const cause = context as { errorDetail?: string; sctpCauseCode?: number } | undefined;
       const userAbort = /^DataChannel error on (?:lossy|reliable): User-Initiated Abort(?:, reason=\s*(?:\{\s*\})?)?$/.test(message) &&
         cause?.errorDetail === "sctp-failure" && cause.sctpCauseCode === 12;
-      const accompanyingClose = (closing || pending.length > 0) &&
-        /^publisher data channel '(?:LOSSY|RELIABLE|DATA_TRACK_LOSSY)' closed unexpectedly$/.test(message);
-      if ((!userAbort && !accompanyingClose) || pending.length >= 12) {
+      const publisherClose = /^publisher data channel '(?:LOSSY|RELIABLE|DATA_TRACK_LOSSY)' closed unexpectedly$/.test(message);
+      if (!userAbort && !publisherClose) {
         report(message, context);
         return;
       }
       if (closing) return;
+      if (pending.length >= 12) {
+        report(message, context);
+        return;
+      }
       pending.push([message, context]);
-      // The SFU may close SCTP before the terminal signaling message or workspace update.
+      // The SFU can close publisher channels before ROOM_DELETED, without an SCTP error event.
       timer ??= setTimeout(() => flush(false), 1000);
     },
-    disconnected(expected: boolean) { flush(expected); },
-    closing() { closing = true; flush(true); },
+    disconnected(expected: boolean) {
+      if (expected) closing = true;
+      flush(expected);
+    },
+    closing() {
+      closing = true;
+      // A local leave does not retroactively explain failures that happened before it.
+      flush(false);
+    },
   };
 }
