@@ -1,2 +1,30 @@
 .env*
 !.env.example
+
+# Reviewed local design skills and their original installer snapshot.
+/.agents/skills/apple-design/
+/.agents/skills/apple-design-look/
+/.agents/skills/apple-design-motion/
+/.agents/skill-archives/apple-design-look-original/
+/skills-lock.json
+
+# Private local credentials, database backups and employee exports.
+# Keep .env.example and versioned SQL migrations eligible for tracking.
+skillconnect-env-encrypted.xml
+SkillConnect_Backup_*/
+skillconnect_mvp*.dump
+skillconnect_rbac_test*.dump
+*.dump
+*.backup
+.pgpass
+pgpass.conf
+*.pem
+*.pfx
+*.p12
+*.key
+/local-private/
+/local-backups/
+employee-export*.csv
+employee-export*.json
+employee-data*.csv
+employee-data*.json
