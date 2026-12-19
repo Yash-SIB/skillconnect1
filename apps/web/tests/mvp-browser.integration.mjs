@@ -255,7 +255,8 @@ async function installScreenCapture(client, cancelFirst) {
       let frame = 0;
       const tick = setInterval(() => {
         if (track.readyState === "ended") return clearInterval(tick);
-        ctx.fillStyle = frame++ % 2 === 0 ? "#29bce5" : "#191e23";
+        // Both test frames must be distinguishable from the presentation's dark letterbox.
+        ctx.fillStyle = frame++ % 2 === 0 ? "#29bce5" : "#ffba35";
         ctx.fillRect(0, 0, canvas.width, canvas.height);
       }, 70);
       return stream;
@@ -267,6 +268,23 @@ const screenVisible = client => client.run("[...document.querySelectorAll('.scre
 const isExpanded = client => client.run("document.querySelector('.presentation-toggle')?.getAttribute('aria-expanded') === 'true'");
 const togglePresentation = client => client.run("document.querySelector('.presentation-toggle').click()");
 
+async function waitForPresentationFrame(viewer, label) {
+  const previousFrames = await viewer.run("document.querySelector('.presentation-feeds video')?.getVideoPlaybackQuality().totalVideoFrames ?? 0");
+  await until(() => viewer.run("(" + ((previous) => {
+    const video = document.querySelector(".presentation-feeds video");
+    const track = video?.srcObject?.getVideoTracks()[0];
+    if (!video?.videoWidth || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || track?.readyState !== "live" || track.muted ||
+      !video.getClientRects().length || video.getVideoPlaybackQuality().totalVideoFrames <= previous) return false;
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const context = canvas.getContext("2d");
+    context.drawImage(video, Math.floor(video.videoWidth / 2), Math.floor(video.videoHeight / 2), 1, 1, 0, 0, 1, 1);
+    const [red, green, blue] = context.getImageData(0, 0, 1, 1).data;
+    // Allow for WebRTC color conversion and compression of the cyan or yellow test source.
+    return (red < 130 && green > 130 && blue > 130) || (red > 160 && green > 100 && blue < 130);
+  }).toString() + ")(" + previousFrames + ")"), label);
+}
+
 async function verifyPresentationLayout(viewer, otherViewer) {
   await until(() => screenVisible(viewer), "presentation plays");
   await until(() => viewer.run("[...document.querySelectorAll('.call-overlay audio')].some(audio => audio.currentTime > 0)"), "remote audio plays through presentation");
@@ -277,7 +295,7 @@ async function verifyPresentationLayout(viewer, otherViewer) {
     const audio = [...document.querySelectorAll(".call-overlay audio")].find(audio => audio.currentTime > 0);
     const bound = screen.getBoundingClientRect();
     const cameras = [...gallery.querySelectorAll("video")].map(element => [element, element.srcObject]);
-    window.presentationFixture = { video, stream: video.srcObject, audio, audioStream: audio.srcObject, cameras };
+    window.presentationFixture = { video, stream: video.srcObject, track: video.srcObject.getVideoTracks()[0], audio, audioStream: audio.srcObject, cameras };
     return { area: bound.width * bound.height, sockets: window.workspaceTestMediaSockets.length, time: video.currentTime, audioTime: audio.currentTime };
   }).toString() + ")()");
   assert.equal(await isExpanded(viewer), false);
@@ -291,14 +309,15 @@ async function verifyPresentationLayout(viewer, otherViewer) {
   await until(() => viewer.run("(" + ((baseline) => {
     const screen = document.querySelector(".presentation-feeds").getBoundingClientRect();
     const gallery = document.querySelector(".meeting-participants");
-    const { video, stream, audio, audioStream, cameras } = window.presentationFixture;
+    const { video, stream, track, audio, audioStream, cameras } = window.presentationFixture;
     const dock = document.querySelector(".call-dock").getBoundingClientRect();
     return screen.width * screen.height > baseline.area && getComputedStyle(gallery).display === "none" &&
       dock.top >= screen.bottom && dock.bottom <= innerHeight &&
-      video.srcObject === stream && video.currentTime > baseline.time &&
+      video.srcObject === stream && video.srcObject.getVideoTracks()[0] === track && video.currentTime > baseline.time &&
       audio.srcObject === audioStream && audio.currentTime > baseline.audioTime &&
       cameras.every(([element, media]) => element.isConnected && element.srcObject === media);
   }).toString() + ")(" + JSON.stringify(before) + ")"), "expanded stage retains audio, camera streams, and screen playback");
+  await waitForPresentationFrame(viewer, "expanded presentation decodes a fresh synthetic frame");
   await viewer.call("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   await viewer.call("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   await until(async () => !await isExpanded(viewer), "Escape restores the participant layout");
@@ -306,16 +325,23 @@ async function verifyPresentationLayout(viewer, otherViewer) {
   assert.equal(await viewer.run("window.workspaceTestMediaSockets.length"), before.sockets);
   assert.equal(await viewer.run("window.presentationFixture.video === document.querySelector('.presentation-feeds video')"), true);
   assert.equal(await viewer.run("getComputedStyle(document.querySelector('.meeting-participants')).display !== 'none'"), true);
+  await waitForPresentationFrame(viewer, "restored presentation decodes a fresh synthetic frame");
+  assert.equal(await viewer.run("(() => { const {video,stream,track,audio,audioStream,cameras}=window.presentationFixture; return video.srcObject===stream && video.srcObject.getVideoTracks()[0]===track && audio.isConnected && audio.srcObject===audioStream && cameras.every(([element,media])=>element.isConnected && element.srcObject===media); })()"), true,
+    "restoring the participant layout preserves screen, audio, and camera streams");
 }
 
-async function takeScreenshot(browser, name, viewport = { width: 1440, height: 960, mobile: false }) {
+async function takeScreenshot(browser, name, viewport = { width: 1440, height: 960, mobile: false }, beforeCapture) {
   const folder = process.env.MVP_TEST_SCREENSHOTS;
   if (!folder) return;
   await mkdir(folder, { recursive: true });
   await browser.call("Emulation.setDeviceMetricsOverride", { ...viewport, deviceScaleFactor: 1 });
-  const screenshot = await browser.call("Page.captureScreenshot", { format: "png" });
-  await writeFile(join(folder, name), Buffer.from(screenshot.data, "base64"));
-  await browser.call("Emulation.clearDeviceMetricsOverride");
+  try {
+    await beforeCapture?.();
+    const screenshot = await browser.call("Page.captureScreenshot", { format: "png" });
+    await writeFile(join(folder, name), Buffer.from(screenshot.data, "base64"));
+  } finally {
+    await browser.call("Emulation.clearDeviceMetricsOverride");
+  }
 }
 
 async function renderedConversation(browser, name) {
@@ -806,11 +832,13 @@ async function runScenarios() {
     assert.equal(await a.shows("Stop sharing"), true);
     await togglePresentation(b);
     await until(() => isExpanded(b), "Expand button opens the presentation");
-    await takeScreenshot(b, "channel-screen-expanded.png", { width: 1440, height: 900, mobile: false });
+    await takeScreenshot(b, "channel-screen-expanded.png", { width: 1440, height: 900, mobile: false },
+      () => waitForPresentationFrame(b, "expanded screenshot has a fresh synthetic frame"));
     await togglePresentation(b);
     await until(async () => !await isExpanded(b), "Collapse button restores the rail");
     await b.call("Emulation.clearDeviceMetricsOverride");
-    await takeScreenshot(b, "channel-screen-presentation.png", { width: 1440, height: 900, mobile: false });
+    await takeScreenshot(b, "channel-screen-presentation.png", { width: 1440, height: 900, mobile: false },
+      () => waitForPresentationFrame(b, "normal screenshot has a fresh synthetic frame"));
     await b.call("Emulation.setDeviceMetricsOverride", { width: 360, height: 400, deviceScaleFactor: 1, mobile: false });
     await until(() => b.run("(" + (() => {
       const overlay = document.querySelector(".meeting-overlay");

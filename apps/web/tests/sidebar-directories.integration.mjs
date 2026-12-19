@@ -194,13 +194,25 @@ export async function verifySidebarDirectories(owner, peer, until, choose, send,
   await until(() => owner.run("Boolean(document.querySelector('#directory-view [role=alert] button'))"), "people error can retry");
   await pageButton(owner, "Retry");
   await until(() => owner.run("Boolean(document.querySelector('.directory-person h2'))"), "people reloads after retry");
-  const pendingPeople = await owner.run(`(async()=>{ const field=document.querySelector('.library-search input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,'no-matching-employee-filter'); field.dispatchEvent(new Event('input',{bubbles:true})); await new Promise(resolve=>requestAnimationFrame(resolve)); return Boolean(document.querySelector('.library-skeleton[aria-label="Loading people"]')) && !document.querySelector('.library-empty'); })()`);
-  assert.equal(pendingPeople, true, "loading state replaces the previous results without showing an empty state");
-  await until(() => owner.shows("No employees match your filters"), "people filtering has a helpful empty state");
-  await owner.run("document.querySelector('[role=tab][aria-selected=true]').focus()");
+  // Hold the exact search request so the pending state can be asserted independently of rendering speed.
+  await owner.holdRequests("*/api/v1/employees?*q=no-matching-employee-filter");
+  try {
+    await fillEditor(owner, '#directory-view .library-search input', "no-matching-employee-filter");
+    await until(owner.hasHeldRequest, "real employee search request is held");
+    await until(() => owner.run("Boolean(document.querySelector('#directory-view .library-skeleton[aria-label=\"Loading people\"]'))"), "people search shows loading state");
+    assert.equal(await owner.run("!document.querySelector('#directory-view .directory-person, #directory-view .library-empty')"), true,
+      "loading state replaces the previous results without showing an empty state");
+  } finally {
+    await owner.resumeRequests();
+  }
+  await until(() => owner.run("document.querySelector('#directory-view .library-empty h2')?.textContent === 'No employees match your filters'"), "people filtering has a helpful empty state");
+  assert.equal(await owner.run("!document.querySelector('#directory-view .library-skeleton, #directory-view .directory-person')"), true,
+    "the settled empty result replaces the pending state");
+  assert.equal(await owner.run("(() => { const tab = document.querySelector('.directory-tabs [role=tab][aria-selected=true]'); tab?.focus(); return document.activeElement === tab; })()"), true,
+    "the selected directory tab receives focus before keyboard navigation");
   await owner.call("Input.dispatchKeyEvent", { type:"keyDown", key:"ArrowRight", windowsVirtualKeyCode:39 });
   await owner.call("Input.dispatchKeyEvent", { type:"keyUp", key:"ArrowRight", windowsVirtualKeyCode:39 });
-  await until(() => owner.run("document.activeElement?.getAttribute('aria-selected')==='true' && document.activeElement?.textContent==='Channels'"), "directory tabs support arrow-key focus");
+  await until(() => owner.run("document.activeElement === document.querySelector('.directory-tabs [role=tab][aria-selected=true]') && document.activeElement?.textContent==='Channels'"), "directory tabs support arrow-key focus");
   const channelName = ("sidebar-long-channel-" + Date.now().toString(36) + "-").padEnd(64, "x");
   const request = { workspace_id: "f0000000-0000-4000-8000-000000000001", kind: "channel", name: channelName, visibility: "public" };
   assert.equal(await owner.run("fetch('/api/v1/conversations',{method:'POST',headers:{'Content-Type':'application/json'},body:"+
