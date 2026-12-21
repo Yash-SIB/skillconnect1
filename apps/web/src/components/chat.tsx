@@ -22,7 +22,7 @@ export function ChatHeader({ conversation, favorite = false, toggleFavorite, ope
       <div className="chat-titlebar">
         <div className="chat-title">{conversation.person ? openProfile
           ? <button type="button" className="employee-author-link" aria-label={"View profile for " + conversation.name} onClick={event => openProfile(event.currentTarget)}><Avatar person={conversation.person} /></button>
-          : <Avatar person={conversation.person} status={Boolean(open)} /> : <Icon name={conversation.private ? "lock" : "hash"} />}<h1 ref={titleRef} tabIndex={-1}>{conversation.name}</h1></div>
+          : <Avatar person={conversation.person} status={Boolean(open)} /> : <Icon name={conversation.private ? "lock" : "hash"} />}<h1 ref={titleRef} tabIndex={-1} title={conversation.name}>{conversation.name}</h1></div>
         {star && <button type="button" className={star.selected ? "icon-button favorite" : "icon-button"} title={star.selected ? "Unstar conversation" : "Star conversation"}
           aria-label="Star conversation" aria-pressed={star.selected} disabled={star.disabled} onClick={star.toggle}><HugeiconsIcon icon={StarIcon} size={20} aria-hidden /></button>}
         {toggleFavorite && <IconButton icon="star" label="Favorite conversation" aria-pressed={favorite} className={favorite ? "favorite" : ""} onClick={toggleFavorite} />}

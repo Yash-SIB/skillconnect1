@@ -70,10 +70,10 @@
 .provider {
   min-height: 46px;
   padding: 10px 14px;
-  border: 1px solid #4d8796;
-  border-radius: 9px;
-  color: #c7edf5;
-  background: #24434e;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-control);
+  color: var(--selected-text);
+  background: var(--selected);
   font-weight: 700;
 }
 
@@ -131,10 +131,10 @@
 }
 
 .preview:focus-visible {
-  outline: 2px solid var(--blue);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 
-.mvpForm { display: grid; gap: 12px; text-align: left; }
-.mvpForm label { display: grid; gap: 4px; }
-.mvpForm input { background: #191e23; color: var(--text); border: 1px solid #657680; border-radius: 6px; padding: 9px; }
+.mvpForm { display: grid; gap: var(--space-3); text-align: left; }
+.mvpForm label { display: grid; gap: var(--space-1); }
+.mvpForm input { background: var(--background); color: var(--text); border: 1px solid var(--control-border); border-radius: var(--radius-small); padding: 9px; }

@@ -349,6 +349,42 @@ async function renderedConversation(browser, name) {
   await until(() => browser.run("document.querySelector('.chat-title h1')?.textContent === " + JSON.stringify(name)), name + " in conversation header");
 }
 
+async function verifySharedFoundation(browser) {
+  if (process.env.MVP_TEST_LOOPBACK_MEDIA === "true") {
+    await until(() => browser.run("Boolean(document.querySelector('.meeting-actions [aria-label=\"Start voice meeting\"]'))"), "authorized meeting header controls");
+  }
+  try {
+    for (const [width, height] of [[320,800],[375,800],[640,800],[768,960],[920,960],[1024,960],[1440,960],[320,420]]) {
+      const viewport = { width, height, mobile: false };
+      await browser.call("Emulation.setDeviceMetricsOverride", { ...viewport, deviceScaleFactor: 1 });
+      await until(() => browser.run("innerWidth === " + width + " && innerHeight === " + height), "responsive viewport applied");
+      assert.equal(await browser.run("(" + (() => {
+        const title = document.querySelector(".chat-title h1");
+        const composer = document.querySelector(".rich-composer").getBoundingClientRect();
+        const header = document.querySelector(".chat-header").getBoundingClientRect();
+        const controls = [...document.querySelectorAll(".chat-titlebar button, .chat-titlebar input")];
+        return title.textContent === "general" && title.title === "general" && title.scrollWidth <= title.clientWidth + 1 &&
+          document.documentElement.scrollWidth <= innerWidth && document.body.scrollWidth <= innerWidth &&
+          composer.bottom <= innerHeight && header.bottom <= composer.top && controls.every(control => {
+            const bounds = control.getBoundingClientRect();
+            return bounds.width > 0 && bounds.height > 0 && bounds.left >= 0 && bounds.right <= innerWidth && bounds.bottom <= header.bottom;
+          });
+      }).toString() + ")()"), true, `channel title, controls and composer fit ${width}×${height}`);
+      await takeScreenshot(browser, `foundation-channel-${width}-${height}.png`, viewport);
+    }
+    await browser.call("Page.bringToFront");
+    await browser.call("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+    await browser.call("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+    assert.equal(await browser.run("(() => { const button=document.querySelector('.global-search'); button.focus(); const style=getComputedStyle(button); return document.activeElement===button && button.matches(':focus-visible') && parseFloat(style.outlineWidth)>=2 && style.outlineStyle==='solid'; })()"), true, "search has visible keyboard focus");
+    await browser.call("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+    assert.equal(await browser.run("matchMedia('(prefers-reduced-motion: reduce)').matches && getComputedStyle(document.querySelector('.global-search')).transitionDuration.split(',').every(duration=>parseFloat(duration)===0)"), true, "shared transitions honor reduced motion");
+  } finally {
+    await browser.call("Emulation.clearDeviceMetricsOverride");
+    await browser.call("Emulation.setEmulatedMedia", { features: [] });
+  }
+  console.log("Shared foundation passed seven viewport widths, short viewport, visible keyboard focus and reduced motion.");
+}
+
 function membership(value) {
   const command = "UPDATE conversation_members SET left_at=" + value + " WHERE user_id='" + employeeB + "' AND conversation_id='" + channel + "'";
   const run = spawnSync("psql.exe", ["--no-password", "--dbname", db.href, "--set", "ON_ERROR_STOP=1", "--command", command], { stdio: "ignore" });
@@ -412,6 +448,7 @@ async function runScenarios() {
   b = await browser(edgeBinary ?? binary);
   await login(b, "employee-b", keys[1]);
   await renderedConversation(a, "general");
+  await verifySharedFoundation(a);
   await until(() => a.run("Array.from(document.querySelectorAll('.conversation-row > span:last-child')).some(row => row.textContent.trim() === 'Employee B')"), "real DM peer while channel is selected");
   assert.deepEqual(await a.run("Array.from(document.querySelectorAll('.conversation-row > span:last-child'), row => row.textContent.trim())"), ["general", "Employee B"]);
   await a.click("Sidebar");

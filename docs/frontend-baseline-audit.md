@@ -268,3 +268,70 @@ The CEO demonstration deadline is 28 December 2026 and the target feature freeze
 3. **Improve essential control and focus contrast.** Keep decorative dividers on `--border`. Use `--control-border` on search/input boundaries where the boundary is necessary. At baseline the global search border/input measured 1.44:1 and admin field border/background 2.61:1. The proposed control-border/input pair measures 3.55:1. Verify computed colors in context, with at least 4.5:1 for normal text and 3:1 for required non-text contrast. Preserve the send button's dark focus ring, use a contrasting inner or dual ring on cyan-filled controls, and test keyboard focus, selected and disabled states. Apply shared tokens to administration and profile inputs in a separate reviewed pass.
 4. **Address V08 with a small responsive header change after tokens.** `ChatHeader` (`components/chat.tsx:11-37`) combines the title/star with `.chat-actions`. At narrow widths `.meeting-actions` wraps the camera checkbox (`globals.css:486-489,524-527`), squeezing the title (`112-117`). At 480px and below, test a two-row grid with a `minmax(0,1fr)` title and star on the first row, and the existing call/member controls wrapping on the second. Preserve full accessible names, visible camera choice, authorized start/join and member controls. Prefer natural title wrapping or sensible ellipsis for long names. Confirm `general` is readable at 320px and 375px, composer remains reachable, and desktop layout remains stable. No call component key or room state should depend on layout.
 5. **Gate each increment with existing checks.** Run unit tests, ESLint, `tsc --noEmit`, build and Git whitespace checks. Run the directory and profile/message-action scenarios, verify keyboard/focus, and capture representative widths at 320, 375, 640, 768, 920, 1024 and 1440px within ignored synthetic evidence. Record actual text/control contrast and stable timeline/drafts. Run the strengthened loopback synthetic media suite for header/shell changes with active room and screen sharing. Maintain reduced motion, organizer and presenter authorization, per-view expansion, track continuity and default messaging-only release restrictions. Defer light mode, broader spacing/typography changes, Humans of SIB modules and LIA until their own tested increments.
+
+## 15. Phase 1.2B shared UI foundations
+
+Starting checkpoint: `09e0d39` on `dev` (also local `origin/dev`), with a clean working tree. Both Apple Design review skills were available in the runtime catalog and their local guidance was reviewed. The increment builds on the dark appearance, existing brand palette and existing workspace components.
+
+### Implementation
+
+- `apps/web/src/app/globals.css` defines semantic background, surface, input, text, border, primary, link, focus, interaction and status roles. It also defines a 4px spacing scale, caption/body/heading typography, control/dialog radii, menu/dialog shadows, and explicit motion durations and easing. The three approximate brand colors and original dark palette remain valid. Primary cyan uses dark text (#102A34). Decorative dividers retain their separate role.
+- Existing workspace shell, navigation, search, buttons, composer, dialogs, menus, directory, library, profile and administration styles consume the shared roles where appropriate. The login module consumes the same tokens. Existing control components and their event handlers are reused.
+- At widths of 480px or below, the chat title and star occupy the first header row, with existing meeting and member controls on the next row. A title attribute exposes the full conversation name alongside the existing heading text. The browser regression checks that the entire general heading, header controls and composer fit seven viewport widths and a 320-by-420 short viewport.
+- Shared controls provide immediate pressed feedback and short color/background/border transitions. Reduced-motion preference sets shared durations to zero. Media overlay transitions use the same duration/easing roles; room mounting, capture, track, socket and authorization code is unchanged. No appearance setting is exposed.
+
+### Accessibility and synthetic visual evidence
+
+Computed browser styles from the synthetic login, workspace, directory, profile and administration captures:
+
+| Sample | Text contrast | Essential border against control fill |
+| --- | ---: | ---: |
+| Body | 15.49:1 | — |
+| Global search | 9.26:1 | 3.55:1 |
+| Rich composer | 13.91:1 | 4.14:1 |
+| Library search | 15.49:1 | 4.61:1 |
+| Enabled library filter | 13.91:1 | 4.14:1 |
+| Cyan primary action | 6.71:1 | Solid cyan fill |
+| Administration input | 15.49:1 | 4.61:1 |
+| Login account/key inputs | 15.49:1 | 4.61:1 |
+
+The cyan fill contrasts 7.53:1 against the workspace background. The selected text/subtle surface pairing measures 10.03:1, and the computed danger, warning and success foregrounds on the standard surface measure 6.46:1, 8.85:1 and 8.12:1. The normal text and sampled essential control boundaries meet the respective 4.5:1 and 3:1 targets. The browser test verifies a visible keyboard focus outline and zero shared transition duration under reduced motion. Existing names, selection semantics, disabled states and labeled status controls remain in use. Full WCAG 2.2 AA, assistive technology, physical touch, zoom and real-device performance acceptance remain separate checks.
+
+Before evidence is in ignored `local-private/frontend-baseline-cab50e9/screenshots/`. After evidence is in ignored `local-private/phase-1.2b-09e0d39/screenshots/` under `visual-media/`, `visual-controls/` and `media/`. Compare `workspace-channel-320.png`, `workspace-channel-375.png` and `workspace-channel-1440.png`, along with directory, profile and administration captures. The after snapshots use freshly cloned synthetic fixtures; message history differs from the populated baseline. The narrow general title is fully visible and controls remain accessible. The short viewport leaves a smaller scrollable timeline while keeping the composer within the viewport. The supplemental visual run captured 18 views including an active voice call, and the rendered-contrast run captured 17 views with computed colors in `viewport-observations.json`.
+
+### Proposed Phase 1.2C unified application shell
+
+Implement this in a subsequent increment. Keep the protected `LiveWorkspaceEntry`/`LiveWorkspace` hierarchy, session checks, adapter, socket, draft registry, current conversation and the existing sibling `CallSurface` and `MeetingSurface` mounted across section switches. Retain the current workspace route and existing authorization gates. Add a single responsive navigation surface using one section selection state and adapt the existing `tool` and `accountView` transitions. Preserve current conversation navigation and message return targets.
+
+| Section | Initial destination using existing capabilities |
+| --- | --- |
+| Home | Authorized conversation and personal activity summaries, with shortcuts into existing Chat and Work views. |
+| Chat | Existing workspace sidebar, channels, DMs, message history, composer, search and media controls. |
+| Work | Existing Saved and To-dos library, due reminders and message return links. |
+| People | Existing directory and authorized employee profile flows, including direct-message actions. |
+| Me | Own profile, availability, notification preferences, account settings and sign-out. |
+| More | Existing Apps view and capability-gated Administration, retaining explicit connection and permission states. |
+
+First establish responsive labeled section navigation and focus/selection behavior, then adapt existing destinations in increments. Preserve pending sends, drafts, unread/read state and notification jumps; avoid changing room keys or provider scope. Test keyboard and narrow/short viewports, revoked access, private message visibility, reconnect and section switching during active synthetic voice, video and presentation sessions. Keep theme modes and future business modules separate until approved and tested. LIA remains the final functional module, after all other modules are completed and tested.
+
+### Phase 1.2B final regression results
+
+| Check | Result |
+| --- | --- |
+| Root `npm.cmd test` | PASS, 59 tests, zero failures or skips. |
+| Root `npm.cmd run lint` | PASS, exit 0 after the final browser-test addition. |
+| `apps/web` TypeScript `node node_modules/typescript/bin/tsc --noEmit` | PASS, exit 0. |
+| Root `npm.cmd run build` | PASS, production compile, type checking and static generation. |
+| Sidebar and directories | PASS, exit 0, including responsive behavior, private library, loading/error/retry and keyboard coverage. |
+| Profile, rich composer and message actions | PASS, exit 0, including authenticated profile privacy, formatting, scoped mentions, drafts, errors, recording cleanup, reactions, replies, edits/deletes, private saves, reminders and forwarding. |
+| Administration and RBAC | PASS, exit 0, including permission protection, role conflict, assignment, Intern denial and revocation of an open panel. |
+| Messaging, notifications, responsive header, keyboard focus, reduced motion | PASS in both full browser runs. |
+| Synthetic voice/video, meetings and screen sharing | First run FAIL at the existing intentional-abort logger assertion after presentation/leave checks. Fresh independent fixture rerun PASS, exit 0, including presenter and organizer permissions, capture stop/restart, device recovery, track continuity, teardown, revocation and logout. |
+| Supplemental screenshots and computed contrast | PASS, both runs exited 0. |
+| Browser script syntax and Git whitespace | PASS. |
+
+In the first media run, the existing assertion expected intentional-abort diagnostic totals of [0, 0, 0], but observed [0, 0, 3] after the member-organized meeting teardown sequence. The immediately following publisher-close count assertion was not reached in that attempt. The unchanged assertions passed in the independent retry. This is an intermittent observed teardown diagnostic failure whose exact cause remains unconfirmed. No media implementation or existing assertions were modified. Both results are retained in `media.log` and `media-retry.log`. Previously issued synthetic credentials were denied following confirmed closure and revocation in the successful retry. The documented production LiveKit admission/revocation gate and real-device acceptance remain open.
+
+All browser tests used fresh clones of the verified disposable synthetic PostgreSQL template on loopback port 55459. The temporary gateway, Next.js, SFU and owned disposable PostgreSQL cluster were stopped, and their listening ports cleared. No permanent database, new dependencies, backend source, migration, API contract, auth/RBAC implementation or media security configuration was changed. The Phase 1.1 Go results remain applicable to the unchanged backend.
+
+Five tracked paths are modified: the global stylesheet, login stylesheet, chat heading, browser regression script and this audit document. Git remains on `dev` at `09e0d39`, aligned with local `origin/dev`. The index is empty, there are no nonignored untracked files, and the local screenshot/fixture evidence is excluded from Git. Phase 1.2B is ready for review and commit with the intermittent media diagnostic observation recorded. No commit, push or Phase 1.2C implementation was performed.
