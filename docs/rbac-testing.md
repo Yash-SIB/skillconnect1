@@ -24,8 +24,9 @@ Use Chrome for A as the explicitly provisioned Owner, Edge for B as Employee plu
 2. B creates, edits and archives eligible Sales channels. B cannot administer Finance, assign roles or transfer ownership.
 3. A creates a role-restricted channel and explicitly adds B. C cannot see its details, subscribe, read history or join a meeting. A cannot read a DM between B and C.
 4. B subscribes and receives a message. A revokes the relevant role. Confirm B loses REST and WebSocket access and new messages do not appear after reconnect.
-5. Issue a meeting token to B, revoke screen publishing or access, and confirm no new tokens are issued for the retired room. Check room closure and token reuse against the SFU.
-6. Repeat existing DM messaging, calling and group-meeting flows. The automated browser suite uses real LiveKit and synthetic screen tracks. The Windows capture picker and OS permission prompts require manual verification.
+5. Repeat DM messaging and confirm workspace isolation and access revocation.
+
+The prior media regression is for an isolated replacement deployment that meets the [media admission requirements](media-security.md). It checks room closure and old-token admission alongside call and meeting flows with synthetic devices. Physical device permissions and Windows capture need separate checks.
 
 ## Manual testing against a restored database
 

@@ -18,7 +18,7 @@ psql.exe -X -w --dbname $env:DATABASE_URL -v ON_ERROR_STOP=1 -v "workspace_id=$a
 Pop-Location
 ```
 
-The script requires an active member and refuses to replace an existing owner. Start the Go gateway, Next.js and LiveKit using the [Windows local setup](channel-meetings.md). Open **Admin** in the authenticated workspace navigation rail. For a scoped role, create a department, add the employee, then assign the role using that department. Review a restricted channel's eligibility carefully because even its administrator must remain eligible to view it. Edit channel details or archive eligible channels from the members dialog.
+The script requires an active member and refuses to replace an existing owner. Start the Go gateway and Next.js with the [messaging-only Windows setup](mvp-delivery.md#exact-local-startup). Open **Admin** in the authenticated workspace navigation rail. For a scoped role, create a department, add the employee, then assign the role using that department. Review a restricted channel's eligibility carefully because even its administrator must remain eligible to view it. Edit channel details or archive eligible channels from the members dialog.
 
 ## Backup and recovery
 
@@ -54,7 +54,7 @@ $env:SKILLCONNECT_MVP_RBAC_TEST = 'true'
 go run -tags skillconnect_rbac_test ./cmd/server
 ```
 
-Start Next.js and, if testing media, LiveKit using the [local service commands](channel-meetings.md#start-the-services). Keep the existing hashes and connection credentials. Sign in at `http://127.0.0.1:8080/login`. This launch procedure needs no additional provisioning or migration.
+Start Next.js using the [messaging-only service commands](mvp-delivery.md#exact-local-startup), with LiveKit settings unset. Keep the existing hashes and connection credentials. Sign in at `http://127.0.0.1:8080/login`. This launch procedure needs no additional provisioning or migration.
 
 The Go build tag and the exact value `SKILLCONNECT_MVP_RBAC_TEST=true` are both required. In this mode the gateway accepts only `skillconnect_rbac_test`. Ordinary builds reject the test flag. Stop Go and run the following to clear test mode before starting the ordinary MVP with its own database URL.
 
@@ -84,4 +84,3 @@ The attachment permissions `attachment.upload`, `attachment.download`, and `atta
 4. Open a saved custom role, change its fields, and confirm Cancel. The same role should remain selected with the last saved values. The Network panel should show no role write for any Cancel action.
 5. With a dirty role, try another tab, Home, a conversation, **Back to workspace**, and Escape. Declining the prompt preserves the draft. Sidebar only toggles navigation and leaves the draft in place, including on narrow screens.
 6. Sign in as an Intern in a separate browser and confirm Admin is absent and the Go roles endpoint returns 403. Using a disposable employee with temporary admin access, revoke that role from an Owner session while the employee has Admin open. Verify that permission refresh removes unauthorized controls and closes the panel if the employee has no administration capabilities left.
-

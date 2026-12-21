@@ -1,10 +1,10 @@
-import { useState, type Ref } from "react";
+import { useState, type ReactNode, type Ref } from "react";
 import { type Conversation } from "@/lib/workspace/models";
 import { Modal } from "./dialogs";
 import { Icon } from "./icon";
 import { Avatar, IconButton } from "./ui";
 
-export function LiveWorkspaceBar({ conversations, choose, connection, signOutError, navigation, navigationButtonRef, callId, openPersonal, due }: {
+export function LiveWorkspaceBar({ conversations, choose, connection, signOutError, navigation, navigationButtonRef, callId, openPersonal, due, notifications }: {
   conversations: Conversation[];
   choose: (id: string) => void;
   connection: { label: string; active: boolean };
@@ -14,6 +14,7 @@ export function LiveWorkspaceBar({ conversations, choose, connection, signOutErr
   callId?: string;
   openPersonal?: () => void;
   due?: number;
+  notifications?: ReactNode;
 }) {
   return (
     <header className="topbar live-topbar">
@@ -26,6 +27,7 @@ export function LiveWorkspaceBar({ conversations, choose, connection, signOutErr
         <p className="workspace-connection" role="status" data-connected={connection.active}>{connection.label}</p>
         {openPersonal && <IconButton icon="book" label={due ? "My messages, " + due + " due reminders" : "My messages"}
           aria-haspopup="dialog" className={due ? "personal-due" : ""} onClick={openPersonal} />}
+        {notifications}
         {signOutError && <p className="live-account-error" role="alert">{signOutError}</p>}
       </div>
     </header>

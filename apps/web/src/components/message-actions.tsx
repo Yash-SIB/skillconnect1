@@ -187,7 +187,7 @@ export const MessageActions = memo(function MessageActions({ entry, conversation
         <ActionButton icon={muted ? Notification03Icon : NotificationOff01Icon} disabled={pending}
           label={muted ? "Turn on reply notifications" : "Turn off reply notifications"}
           aria-describedby={menuID + "-notifications"} onClick={() => action(() => setPersonal("muted", !muted))} />
-        <small id={menuID + "-notifications"}>Reply delivery is pending. This saves your preference.</small>
+        <small id={menuID + "-notifications"}>Mute replies to this message. Direct mentions still appear in your inbox.</small>
       </div>
       <div className="message-menu-group" role="group" aria-label="Clipboard actions">
         <ActionButton icon={Link01Icon} label="Copy link" disabled={pending} onClick={() => action(() => copy(true))} />

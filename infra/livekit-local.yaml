@@ -1,11 +1,13 @@
-﻿# Use --dev for the documented development credentials.
+# Synthetic loopback demo only. Launch with a fresh dedicated LIVEKIT_KEYS value.
 port: 7880
 bind_addresses: [127.0.0.1]
 rtc:
+  node_ip: 127.0.0.1
   tcp_port: 0
   udp_port: 7882
+  enable_loopback_candidate: true
   ips:
-    includes: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+    includes: [127.0.0.1/32]
 logging:
   level: info
 

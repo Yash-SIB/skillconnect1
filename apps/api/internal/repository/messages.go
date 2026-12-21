@@ -102,6 +102,10 @@ func (r Messaging) CreateMessage(ctx context.Context, employeeID, conversationID
 			return err
 		}
 		message, created, err = insertMessage(ctx, tx, employeeID, access.workspaceID, conversationID, input, "", "")
+		if err != nil || !created {
+			return err
+		}
+		message.NotificationRecipients, err = addMessageNotifications(ctx, tx, message)
 		return err
 	})
 	return message, created && err == nil, err

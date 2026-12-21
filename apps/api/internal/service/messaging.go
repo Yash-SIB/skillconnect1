@@ -60,21 +60,22 @@ type Member struct {
 }
 
 type Message struct {
-	ID              string     `json:"id"`
-	ConversationID  string     `json:"conversation_id"`
-	SenderID        string     `json:"sender_id"`
-	ClientID        string     `json:"client_id"`
-	Body            string     `json:"body"`
-	CreatedAt       time.Time  `json:"created_at"`
-	WorkspaceID     string     `json:"-"`
-	ParentID        string     `json:"parent_message_id,omitempty"`
-	ForwardedAuthor string     `json:"forwarded_author,omitempty"`
-	EditedAt        *time.Time `json:"edited_at,omitempty"`
-	DeletedAt       *time.Time `json:"deleted_at,omitempty"`
-	Version         int        `json:"action_version,omitempty"`
-	Reactions       []Reaction `json:"reactions,omitempty"`
-	CanEdit         bool       `json:"can_edit,omitempty"`
-	CanDelete       bool       `json:"can_delete,omitempty"`
+	ID                     string     `json:"id"`
+	ConversationID         string     `json:"conversation_id"`
+	SenderID               string     `json:"sender_id"`
+	ClientID               string     `json:"client_id"`
+	Body                   string     `json:"body"`
+	CreatedAt              time.Time  `json:"created_at"`
+	WorkspaceID            string     `json:"-"`
+	ParentID               string     `json:"parent_message_id,omitempty"`
+	ForwardedAuthor        string     `json:"forwarded_author,omitempty"`
+	EditedAt               *time.Time `json:"edited_at,omitempty"`
+	DeletedAt              *time.Time `json:"deleted_at,omitempty"`
+	Version                int        `json:"action_version,omitempty"`
+	Reactions              []Reaction `json:"reactions,omitempty"`
+	CanEdit                bool       `json:"can_edit,omitempty"`
+	CanDelete              bool       `json:"can_delete,omitempty"`
+	NotificationRecipients []string   `json:"-" db:"-"`
 }
 
 type MessageInput struct {
@@ -246,8 +247,15 @@ func (s Messaging) CreateMessage(ctx context.Context, employeeID, conversationID
 	}
 	input.ClientID = strings.ToLower(input.ClientID)
 	message, created, err := s.Store.CreateMessage(ctx, employeeID, id, input)
-	if err == nil && created && s.Publisher != nil {
-		s.Publisher.PublishMessageCreated(message.Shared())
+	if err == nil && created {
+		if s.Publisher != nil {
+			s.Publisher.PublishMessageCreated(message.Shared())
+		}
+		if s.NotifyPersonal != nil {
+			for _, recipient := range message.NotificationRecipients {
+				s.NotifyPersonal(recipient)
+			}
+		}
 	}
 	return message, created, err
 }

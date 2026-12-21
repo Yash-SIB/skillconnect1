@@ -27,6 +27,7 @@ import { EmployeeMenu } from "./employee-menu";
 import { EmployeeProfilePanel, EditEmployeeStatus, type ProfileTarget } from "./employee-profile-panel";
 import { EmployeeAccountSettings } from "./employee-account-settings";
 import { CustomPause } from "./profile-notifications";
+import { WorkspaceNotifications } from "./notification-inbox";
 import { useEmployeeAccount } from "./use-employee-account";
 import { MessageContent } from "./message-content";
 import { Modal } from "./dialogs";
@@ -417,6 +418,9 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
     <div className={'workspace live-workspace' + (mobileOpen ? " mobile-navigation-open" : "") + (desktopCollapsed ? " sidebar-collapsed" : "")}>
       <LiveWorkspaceBar conversations={conversations} choose={choose} callId={calls.call?.id}
         openPersonal={() => { refreshMessageState(); setPersonalOpen(true); }}
+        notifications={<WorkspaceNotifications workspace={workspaceId}
+          revision={[attempt, messageStateRevision, connection, now].join(":")} paused={account.paused}
+          timezone={notificationControls.timezone} openMessage={choose} onError={checkSession} />}
         due={account.paused ? 0 : personal?.filter(item => item.kind === "reminder" && item.available && item.due_at && now >= Date.parse(item.due_at)).length}
         connection={{ label: realtimeEnabled ? "Realtime " + connectionLabels[connection].toLowerCase() : "Realtime unavailable",
           active: realtimeEnabled && connection === "connected" }}
@@ -452,6 +456,7 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
         meetingControls={!conversation.person && <MeetingActions conversation={conversation} meetings={meetings} blocked={dmBusy} canStart={permission.includes("meeting.start")} canJoin={permission.includes("meeting.join")} />}
         star={{ selected: stars.ids?.includes(conversation.id) === true, disabled: !stars.ids || Boolean(stars.busy), toggle: () => { void stars.toggle(conversation.id); } }}
         onProfile={(id, source) => showProfile({ id, conversation: conversation.id }, source)}
+        socketRead={conversationPermissions?.id === conversation.id && conversationPermissions.value.includes("read")}
         memberRevision={attempt + profileRevision} onLeave={() => { setSelected(""); refreshConversations(); }} socket={realtimeEnabled ? socket : undefined} /> :
         <main className="chat">
           {items.status === "loading" && <WorkspaceStatus loading="Loading conversations…" />}
@@ -499,7 +504,7 @@ function LiveWorkspace({ workspaceId, realtimeEnabled, signOut, signOutError }: 
   );
 }
 
-function LiveConversation({ conversation, adapter, title, people, rememberMembers, checkSession, pendingSend, rememberSend, savedDraft, updateDraft, socket, calls, meetingBusy, meetingControls, memberRevision, onLeave, permissions, archive, updateChannel, destinations, personal, refreshMessageState, target, unread, onProfile, star }: {
+function LiveConversation({ conversation, adapter, title, people, rememberMembers, checkSession, pendingSend, rememberSend, savedDraft, updateDraft, socket, socketRead, calls, meetingBusy, meetingControls, memberRevision, onLeave, permissions, archive, updateChannel, destinations, personal, refreshMessageState, target, unread, onProfile, star }: {
   conversation: Conversation;
   adapter: Adapter;
   title: React.Ref<HTMLHeadingElement>;
@@ -511,6 +516,7 @@ function LiveConversation({ conversation, adapter, title, people, rememberMember
   updateDraft: (id: string, change: (value: LiveDraft) => LiveDraft) => void;
   rememberSend: (id: string, input?: SendMessageRequest) => void;
   socket?: WorkspaceSocket;
+  socketRead: boolean;
   calls: ReturnType<typeof useCalls>;
   meetingBusy: boolean;
   permissions: string[];
@@ -603,13 +609,16 @@ function LiveConversation({ conversation, adapter, title, people, rememberMember
   const page = history.status === "ready" && permissions.includes("read") ? history.value : undefined;
   const boundary = page?.messages.at(-1)?.id;
   const ready = page !== undefined;
+  // Retain the subscription during ordinary refetches. The socket enforces read
+  // access itself, and a permission invalidation clears socketRead immediately.
+  const subscriptionReady = history.status === "ready" && socketRead;
 
   useEffect(() => {
     restBoundary.current = boundary;
   }, [boundary]);
 
   useEffect(() => {
-    if (!socket || !ready) return;
+    if (!socket || !subscriptionReady) return;
     let recovery: AbortController | undefined;
     const updates = new AbortController();
     const pending = new Map<string, number>();
@@ -658,7 +667,7 @@ function LiveConversation({ conversation, adapter, title, people, rememberMember
       updates.abort();
       unsubscribe();
     };
-  }, [adapter, apply, checkSession, id, ready, socket]);
+  }, [adapter, apply, checkSession, id, socket, subscriptionReady]);
 
   const entries = useMemo(() => mergeMessages(page?.messages ?? [], arrivals).map(entry => {
     const change = changes.get(entry.id);

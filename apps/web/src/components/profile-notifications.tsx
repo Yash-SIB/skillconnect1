@@ -56,8 +56,8 @@ export function NotificationSettings({ timezone, until, now, busy, pause, resume
       <button className="primary-button" disabled={busy}>{end ? "Change pause" : "Pause notifications"}</button>
     </form>
     <div className="employee-settings-notes">
-      <p>Pausing hides reminder alerts. Messages, unread counts, and the reminder list remain available.</p>
-      <p>Mention, thread, and desktop notification delivery is unavailable.</p>
+      <p>Pausing hides alert badges. Your inbox, messages and reminders remain available.</p>
+      <p>Mentions, replies and due reminders appear in the workspace inbox. Desktop delivery is unavailable.</p>
     </div>
   </section>;
 }

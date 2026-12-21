@@ -1,37 +1,75 @@
 # Local voice and video calls
 
-Use [the realtime MVP setup](realtime-mvp.md) to prepare PostgreSQL 18 and provision two separate employee access keys. Run the migration command in that runbook before restarting the Go server. Migration 0003 adds call records and an active DM membership view. It leaves existing messages and conversations in place.
+**Messaging-only is the default.** Calling and screen sharing can be exercised in the explicit isolated synthetic demo below. The normal Go build refuses LiveKit settings. The [media security notes](media-security.md) track the unresolved admission issue.
 
 ## Windows PowerShell
 
-Use Node.js 22.22 or newer in the 22.x line, Go 1.25+, and PostgreSQL 18. Obtain Windows AMD64 LiveKit 1.13.11 and verify its release digest. Run these commands from the feature worktree root. [Official LiveKit release](https://github.com/livekit/livekit/releases/tag/v1.13.11)
-
-In terminal 1, start the local SFU with the checked-in configuration. Keep signaling on loopback and UDP media on private IPv4 adapters. Keep the UDP port private.
+Use the [verified messaging-only setup](mvp-delivery.md#exact-local-startup) with a fresh disposable PostgreSQL instance and synthetic employees. In the provisioned Go terminal, clear the LiveKit settings before starting the gateway.
 
 ```powershell
-& 'C:\path\to\livekit-server.exe' --dev --config .\infra\livekit-local.yaml
+Remove-Item Env:SKILLCONNECT_LOCAL_MEDIA_DEMO, Env:LIVEKIT_URL, Env:LIVEKIT_API_KEY, Env:LIVEKIT_API_SECRET -ErrorAction SilentlyContinue
+$env:SKILLCONNECT_MVP_ENABLED = 'true'
+$env:API_ADDR = '127.0.0.1:8080'
+$env:MVP_WEB_ADDR = '127.0.0.1:3000'
+Push-Location apps/api
+try { go run ./cmd/server } finally { Pop-Location }
 ```
 
-In terminal 2, use the database and gateway environment from the realtime MVP setup. Apply the migrations, then start the authenticated Go gateway.
+Start Next.js separately with `npm.cmd --prefix apps/web run start -- -H 127.0.0.1 -p 3000`. Leave the SFU stopped in messaging-only mode.
+
+## Isolated local calling demo
+
+Use A and B on the same computer. Add C only for the three-browser meeting regression. Follow [the disposable fixture setup](mvp-delivery.md#exact-local-startup) and verify the PostgreSQL instance before migrating or bootstrapping it. Use the database name `skillconnect_mvp` on a dedicated, non-default loopback port. The server refuses this demo on port 5432 or when the database contains any other workspace or employee. Run Next.js separately on `127.0.0.1:3000` as in the messaging runbook.
+
+Verify the local LiveKit archive against the [official release digest](https://github.com/livekit/livekit/releases/expanded_assets/v1.13.11) and generate a fresh SFU key pair for the demo. Keep this PowerShell terminal private and run it from the repository root. Start LiveKit without its built-in development credentials. The demo config uses loopback signaling on TCP 7880 and media on UDP 7882.
 
 ```powershell
-$env:LIVEKIT_URL = 'ws://127.0.0.1:7880'
-$env:LIVEKIT_API_KEY = 'devkey'
-$env:LIVEKIT_API_SECRET = 'secret'
-Set-Location apps/api
-go run ./cmd/migrate
-go run ./cmd/server
+$livekitExe = 'C:\path\to\livekit-server.exe'
+$env:LIVEKIT_API_KEY = 'skillconnect-local-' + ([Guid]::NewGuid().ToString('N'))
+$env:LIVEKIT_API_SECRET = node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+$env:LIVEKIT_KEYS = $env:LIVEKIT_API_KEY + ': ' + $env:LIVEKIT_API_SECRET
+$sf = Start-Process -FilePath $livekitExe -ArgumentList '--config infra/livekit-local.yaml' -WindowStyle Hidden -PassThru
+try {
+    $ready = $false
+    for ($attempt = 0; $attempt -lt 40; $attempt++) {
+        if ($sf.HasExited) { throw 'LiveKit exited' }
+        $status = curl.exe --noproxy '*' -s -o NUL -w '%{http_code}' --max-time 1 http://127.0.0.1:7880/
+        if ($status -eq '200') { $ready = $true; break }
+        Start-Sleep -Milliseconds 250
+    }
+    if (!$ready) { throw 'LiveKit did not become ready' }
+    $tcp = @(Get-NetTCPConnection -OwningProcess $sf.Id -ErrorAction SilentlyContinue)
+    $udp = @(Get-NetUDPEndpoint -OwningProcess $sf.Id -ErrorAction SilentlyContinue)
+    if (!( $tcp | Where-Object { $_.LocalAddress -eq '127.0.0.1' -and $_.LocalPort -eq 7880 } ) -or
+        !( $udp | Where-Object { $_.LocalAddress -eq '127.0.0.1' -and $_.LocalPort -eq 7882 } ) -or
+        (@($tcp + $udp | Where-Object { $_.LocalAddress -notin '127.0.0.1','::1' }).Count -gt 0)) {
+        throw 'LiveKit bindings are outside the local demo configuration'
+    }
+
+    Remove-Item Env:SKILLCONNECT_MVP_RBAC_TEST -ErrorAction SilentlyContinue
+    $env:SKILLCONNECT_MVP_ENABLED = 'true'
+    $env:SKILLCONNECT_LOCAL_MEDIA_DEMO = 'true'
+    $env:API_ADDR = '127.0.0.1:8080'
+    $env:MVP_WEB_ADDR = '127.0.0.1:3000'
+    $env:LIVEKIT_URL = 'ws://127.0.0.1:7880'
+    Push-Location apps/api
+    try { go run -tags skillconnect_local_media_demo ./cmd/server } finally { Pop-Location }
+} finally {
+    if (!$sf.HasExited) { Stop-Process -Id $sf.Id; $sf.WaitForExit() }
+    Remove-Item Env:LIVEKIT_KEYS, Env:LIVEKIT_URL, Env:LIVEKIT_API_KEY, Env:LIVEKIT_API_SECRET, Env:SKILLCONNECT_LOCAL_MEDIA_DEMO -ErrorAction SilentlyContinue
+}
 ```
 
-The sample credentials are specific to LiveKit's local development mode and belong only in the Go process environment. Leaving all three variables unset keeps messaging available and omits the call endpoints. Partial or non-loopback configuration fails startup.
-
-In terminal 3, build and start the private Next.js origin.
+Launch two fresh Chromium profiles with the loopback ICE candidate option. Use the same option with a third profile for channel meetings. The option adds the local network adapter to the browser's WebRTC candidate list. [Chromium switch reference](https://chromium.googlesource.com/chromium/src/+/291304d3f15315aed50c1ecfeffb48e362e19188/content/public/common/content_switches.cc)
 
 ```powershell
-npm.cmd --prefix apps/web ci
-npm.cmd run build
-npm.cmd --prefix apps/web run start -- -H 127.0.0.1 -p 3000
+$chrome = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+foreach ($employee in 'a','b') {
+    $profile = Join-Path $env:TEMP ('skillconnect-browser-' + $employee + '-' + ([Guid]::NewGuid().ToString('N')))
+    Start-Process -FilePath $chrome -ArgumentList @('--allow-loopback-in-peer-connection', ('--user-data-dir="' + $profile + '"'), 'http://127.0.0.1:8080/login')
+}
 ```
+ Use only the synthetic access keys. Keep Go, Next.js, PostgreSQL, and LiveKit on loopback, with no tunnel, reverse proxy, or port forwarding to this fixture. The build tag and environment flag enable the demo only. The unresolved LiveKit admission issue belongs to the team lead.
 
 ## Two-person demonstration
 
@@ -42,7 +80,7 @@ npm.cmd --prefix apps/web run start -- -H 127.0.0.1 -p 3000
 5. End the call from either browser. Repeat with **Start video call** and grant camera access. Check the large remote video, local self-view, avatar fallback, and camera controls. Narrow a browser window and verify the control bar remains accessible. Send a text message after ending the call.
 6. For physical media on one machine, use headphones. Some OS and camera combinations require two capture devices or one camera disabled at a time.
 
-For automation against a fresh disposable fixture database, set the browser fixture variables in the [MVP runbook](realtime-mvp.md) and set MVP_TEST_EDGE to the Edge executable path. With PostgreSQL, the gateway, Next.js, and LiveKit running, run the command below. Both browsers use synthetic capture devices through real LiveKit transport.
+The [browser fixture runbook](realtime-mvp.md#powershell-setup) lists the synthetic keys required by the browser regression. Set `MVP_TEST_LOOPBACK_MEDIA=true` in the browser test terminal to add the loopback adapter. Set `MVP_TEST_EDGE` for direct calling and use the [group meeting setup](channel-meetings.md#three-browser-checklist) for group media. The suite uses real loopback LiveKit and synthetic capture devices. Its security assertions remain a separate release gate. See [the observed results and prior failure](media-security.md#existing-implementation-and-security-evidence).
 
 ```powershell
 node apps/web/tests/mvp-browser.integration.mjs
@@ -59,11 +97,11 @@ node apps/web/tests/mvp-browser.integration.mjs
 
 The authenticated endpoint accepts or declines an invitation atomically. An authenticated socket signals both employees after commit. Each tab retrieves authorized state from REST on login, reconnect and periodically while open. One tab per employee may fetch its media token. A full page reload creates a fresh tab identifier. That page can recover and end the call, then place a new one. A minimized call keeps media connected while the document stays open. If both participants close their tabs without ending the call, the persisted call can stay busy until either employee ends it or it reaches the two-hour cap. Notifications are visual and in-app.
 
-The Go server selects a distinct room for each accepted call. A two-minute admission token grants media only to the authenticated participant in that room. Video calls can publish camera. Screen video requires the current room-specific screen-sharing permission. LiveKit limits the room to two participants. The development configuration disables automatic room creation, so a deleted room cannot be recreated with an old join token. The browser keeps the token in memory.
+The Go server selects a distinct room for each accepted call. A two-minute admission token grants media only to the authenticated participant in that room. Video calls can publish camera. Screen video requires the current room-specific screen-sharing permission. LiveKit limits the room to two participants. The tested configuration disabled automatic room creation. LiveKit 1.13.11 still admitted earlier credentials after room closure. The SDK retains in-memory connection credentials and can receive refreshed credentials.
 
-Ending the call deletes the LiveKit room. The worker also ends accepted calls when employee or DM membership is removed or after a two-hour cap. It retries failed room deletion. While LiveKit management is unreachable, existing media may persist and a previously issued admission token may remain usable until it expires or the room closes. Token expiry alone never ejects an existing participant. Signing out or closing the tab disconnects the browser. Session revocation with otherwise active membership has no per-session SFU ejection. Use this local setup for the pilot only. Production deployment, TURN, media monitoring, and distributed event delivery require separate work.
+Ending the call deletes the LiveKit room. The worker also ends accepted calls when employee or DM membership is removed or after a two-hour cap. It retries failed room deletion. While LiveKit management is unreachable, existing media may persist. On the tested version, the SFU also accepted prior credentials after confirmed closure. Token expiry alone never ejects an existing participant. Signing out or closing the tab disconnects the browser. Session revocation with otherwise active membership has no per-session SFU ejection. The current pilot is messaging-only. Production deployment, TURN, media monitoring, and distributed event delivery require separate work.
 
-For alternate local ports, update API_ADDR and MVP_WEB_ADDR, the Next.js port, and the gateway URL together. Set MVP_TEST_ORIGIN to that gateway origin for the browser test. To change LiveKit ports, adjust the signal and UDP ports in a copy of the LiveKit config and point LIVEKIT_URL at the chosen loopback signaling port.
+For alternate local ports, update API_ADDR and MVP_WEB_ADDR, the Next.js port, and the gateway URL together. Set MVP_TEST_ORIGIN to that gateway origin for the browser test. Keep LiveKit settings clear when running the normal build.
 
 For a three-employee channel meeting, use the [channel meeting runbook](channel-meetings.md). The existing two-employee DM flow uses separate rooms.
 
