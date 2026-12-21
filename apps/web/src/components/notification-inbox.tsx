@@ -1,4 +1,5 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import type { NotificationSummary } from "./workspace-sections";
 import { autoUpdate, computePosition, offset, shift, size } from "@floating-ui/dom";
 import { HugeiconsIcon } from "@hugeicons/react";
 import AlarmClockIcon from "@hugeicons/core-free-icons/AlarmClockIcon";
@@ -22,16 +23,19 @@ const types = {
 const filters = ["All", "Unread"] as const;
 type InboxFilter = typeof filters[number];
 
-export function WorkspaceNotifications({ workspace, revision, paused, timezone, openMessage, onError }: {
+export function WorkspaceNotifications({ workspace, revision, paused, timezone, openMessage, onError, trigger, onSummary }: {
   workspace: string;
   revision: string;
   paused: boolean;
   timezone: string;
   openMessage: (conversation: string, message: string) => void;
   onError: (error: unknown) => void;
+  trigger?: RefObject<HTMLButtonElement | null>;
+  onSummary?: (summary: NotificationSummary) => void;
 }) {
   const id = useId();
-  const bell = useRef<HTMLButtonElement>(null);
+  const localBell = useRef<HTMLButtonElement>(null);
+  const bell = trigger ?? localBell;
   const popup = useRef<HTMLDivElement>(null);
   const api = useMemo(() => createNotificationClient(workspace), [workspace]);
   const formatter = useMemo(() => new Intl.DateTimeFormat(undefined, {
@@ -45,6 +49,8 @@ export function WorkspaceNotifications({ workspace, revision, paused, timezone, 
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
   const saving = useRef(false);
+
+  useEffect(() => { onSummary?.({ unread: data?.unread, failed }); }, [data?.unread, failed, onSummary]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -80,7 +86,7 @@ export function WorkspaceNotifications({ workspace, revision, paused, timezone, 
       });
     });
     return () => { active = false; stop(); };
-  }, [open]);
+  }, [bell, open]);
 
   function close(restoreFocus: boolean) {
     popup.current?.hidePopover();

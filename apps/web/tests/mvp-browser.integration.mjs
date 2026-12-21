@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { verifyAdministration, verifyAdminRevocation, verifyNoAdmin } from "./admin-ui.integration.mjs";
+import { openAdministration, verifyAdministration, verifyAdminRevocation, verifyNoAdmin } from "./admin-ui.integration.mjs";
 import { verifyMessageActions } from "./message-actions.integration.mjs";
 import { verifyEmployeeProfile } from "./employee-profile.integration.mjs";
 import { verifySidebarDirectories } from "./sidebar-directories.integration.mjs";
@@ -124,9 +124,11 @@ async function browser(executable) {
     window.workspaceTestSockets = [];
     window.workspaceTestMediaSockets = [];
     window.workspaceTestPublisherChannels = [];
+    window.workspaceTestPeerConnections = new Set();
     const createDataChannel = RTCPeerConnection.prototype.createDataChannel;
     RTCPeerConnection.prototype.createDataChannel = function (...args) {
       const channel = createDataChannel.apply(this, args);
+      window.workspaceTestPeerConnections.add(this);
       window.workspaceTestPublisherChannels.push(channel);
       return channel;
     };
@@ -349,6 +351,114 @@ async function renderedConversation(browser, name) {
   await until(() => browser.run("document.querySelector('.chat-title h1')?.textContent === " + JSON.stringify(name)), name + " in conversation header");
 }
 
+async function selectSection(browser, section) {
+  await browser.run("document.querySelector('[data-section=" + section + "]').click()");
+  await until(() => browser.run("document.querySelector('.live-workspace').dataset.activeSection===" + JSON.stringify(section) + " && document.querySelectorAll('.unified-rail [aria-current=page]').length===1 && document.querySelector('.unified-rail [aria-current=page]').dataset.section===" + JSON.stringify(section)), section + " selected");
+}
+
+async function verifyUnifiedNavigation(browser) {
+  await until(() => browser.run("document.querySelector('.composer .tiptap') && window.workspaceTestSockets.at(-1)?.commands.some(cmd=>cmd.type==='conversation.subscribe')"), "conversation ready before navigating");
+  await fillEditor(browser, ".composer .tiptap", "Draft retained across workspace sections");
+  await browser.run("window.shellBefore = { root: document.querySelector('.live-workspace'), timeline: document.querySelector('.timeline'), editor: document.querySelector('.composer .tiptap'), scroll: document.querySelector('.timeline').scrollTop, socket: window.workspaceTestSockets.at(-1), commands: window.workspaceTestSockets.at(-1).commands.filter(cmd=>['conversation.subscribe','conversation.unsubscribe'].includes(cmd.type)).length, socketCount: window.workspaceTestSockets.length }; true");
+  await selectSection(browser, "home");
+  await until(() => browser.shows("Welcome, Employee A"), "authenticated Home greeting");
+  await until(() => browser.run("document.querySelector('.section-home').innerText.includes('Notifications') && document.querySelector('.section-home').innerText.includes('Reminders')"), "Home activity uses existing data");
+  await takeScreenshot(browser, "shell-home-1440.png", { width: 1440, height: 960, mobile: false });
+  await browser.run("Array.from(document.querySelectorAll('.section-home button')).find(button=>button.textContent==='Open inbox').click()");
+  await until(() => browser.run("Boolean(document.querySelector('.notification-inbox:popover-open'))"), "Home opens the persistent notification inbox");
+  await browser.run("document.querySelector('.notification-inbox:popover-open').hidePopover()");
+  await selectSection(browser, "work");
+  await until(() => browser.run("document.querySelector('.workspace-page-heading h1')?.textContent==='Saved'"), "Work opens Saved");
+  await browser.run("Array.from(document.querySelectorAll('.section-subnav button')).find(button=>button.textContent==='Reminders').click()");
+  await until(() => browser.run("document.querySelector('.workspace-page-heading h1')?.textContent==='Reminders'"), "Work opens reminders");
+  await takeScreenshot(browser, "shell-work-1440.png", { width: 1440, height: 960, mobile: false });
+  await selectSection(browser, "people");
+  await until(() => browser.run("Boolean(document.querySelector('.directory-person'))"), "People shows directory");
+  await takeScreenshot(browser, "shell-people-1440.png", { width: 1440, height: 960, mobile: false });
+  await selectSection(browser, "me");
+  await until(() => browser.run("document.querySelector('.section-me')?.innerText.includes('Employee A')"), "Me uses own account");
+  await takeScreenshot(browser, "shell-me-1440.png", { width: 1440, height: 960, mobile: false });
+  await browser.run("Array.from(document.querySelectorAll('.section-me button')).find(button=>button.textContent==='View my profile').click()");
+  await until(() => browser.run("document.querySelector('.employee-profile-panel')?.innerText.includes('employee-a@example.test')"), "Me opens authenticated own profile");
+  await browser.run("document.querySelector('[aria-label=\"Close profile\"]').click()");
+  await until(() => browser.run("document.activeElement?.textContent==='View my profile'"), "Me profile restores opener focus");
+  await browser.run("Array.from(document.querySelectorAll('.section-me button')).find(button=>button.textContent==='Open account settings').click()");
+  await until(() => browser.run("Boolean(document.querySelector('.employee-settings'))"), "Me opens existing account settings");
+  await browser.run("document.querySelector('[aria-label=\"Close account settings\"]').click()");
+  await until(() => browser.run("document.activeElement?.textContent==='Open account settings'"), "Me settings restore opener focus");
+  await selectSection(browser, "more");
+  await until(() => browser.run("Boolean(document.querySelector('button[aria-label=\"Workspace Administration\"]'))"), "owner has administration in More");
+  await takeScreenshot(browser, "shell-more-1440.png", { width: 1440, height: 960, mobile: false });
+  for (const [width,height] of [[320,800],[375,800],[640,800],[768,960],[920,960],[1024,960],[1440,960],[320,420]]) {
+    await browser.call("Emulation.setDeviceMetricsOverride", {width,height,deviceScaleFactor:1,mobile:false});
+    await until(() => browser.run("innerWidth==="+width+"&&innerHeight==="+height), "shell viewport applied");
+    for (const section of ["home", "work", "people", "me", "more"]) {
+      await selectSection(browser, section);
+      const bounds = await browser.run("(() => {const page=[...document.querySelectorAll('.workspace-page')].find(element=>element.getClientRects().length);const rail=document.querySelector('.unified-rail');return {pageRight:page?.getBoundingClientRect().right,pageWidth:page?.clientWidth,pageScroll:page?.scrollWidth,documentWidth:document.documentElement.scrollWidth,targets:Array.from(rail.querySelectorAll('[data-section]'),button=>{const rect=button.getBoundingClientRect();return [rect.width,rect.height]})};})()");
+      assert.ok(bounds.pageRight<=width && bounds.pageScroll<=bounds.pageWidth+1 && bounds.documentWidth<=width && bounds.targets.every(([w,h])=>w>=44&&h>=44), section+" fits "+width+"×"+height+": "+JSON.stringify(bounds));
+    }
+    await selectSection(browser, "home");
+    await takeScreenshot(browser, `shell-home-${width}-${height}.png`, {width,height,mobile:false});
+  }
+  await browser.call("Emulation.clearDeviceMetricsOverride");
+  await selectSection(browser, "chat");
+  await renderedConversation(browser, "general");
+  assert.equal(await browser.run("(() => { const before=window.shellBefore; return before.root===document.querySelector('.live-workspace') && before.timeline===document.querySelector('.timeline') && before.editor===document.querySelector('.composer .tiptap') && before.editor.textContent==='Draft retained across workspace sections' && Math.abs(before.timeline.scrollTop-before.scroll)<=1 && before.socket===window.workspaceTestSockets.at(-1) && before.socket.readyState===WebSocket.OPEN && window.workspaceTestSockets.length===before.socketCount && before.socket.commands.filter(cmd=>['conversation.subscribe','conversation.unsubscribe'].includes(cmd.type)).length===before.commands; })()"), true, "section changes retain workspace, timeline, draft, socket and subscription");
+  await browser.run("document.querySelector('.composer .tiptap').focus(); getSelection().selectAllChildren(document.querySelector('.composer .tiptap'))");
+  await browser.call("Input.dispatchKeyEvent", {type:"keyDown", key:"Backspace", windowsVirtualKeyCode:8});
+  await browser.call("Input.dispatchKeyEvent", {type:"keyUp", key:"Backspace", windowsVirtualKeyCode:8});
+  await until(() => browser.run("document.querySelector('[aria-label=\"Send message\"]')?.disabled"), "test draft cleared");
+  await browser.call("Page.bringToFront");
+  await selectSection(browser, "home");
+  await browser.run("document.querySelector('[data-section=home]').focus()");
+  await browser.call("Input.dispatchKeyEvent", {type:"keyDown", key:"Tab", code:"Tab", windowsVirtualKeyCode:9});
+  await browser.call("Input.dispatchKeyEvent", {type:"keyUp", key:"Tab", code:"Tab", windowsVirtualKeyCode:9});
+  assert.equal(await browser.run("document.activeElement.dataset.section==='chat' && document.activeElement.matches(':focus-visible')"), true, "primary navigation keyboard order and focus");
+  await browser.call("Input.dispatchKeyEvent", {type:"keyDown", key:" ", code:"Space", windowsVirtualKeyCode:32});
+  await browser.call("Input.dispatchKeyEvent", {type:"keyUp", key:" ", code:"Space", windowsVirtualKeyCode:32});
+  await until(() => browser.run("document.querySelector('.live-workspace').dataset.activeSection==='chat' && document.activeElement===document.querySelector('.chat-title h1')"), "keyboard activates Chat and restores heading focus");
+  console.log("Unified navigation passed all six sections, authorized data, draft, workspace element, subscription, socket and keyboard focus continuity.");
+}
+
+async function verifyMediaSectionContinuity(browser, kind) {
+  const overlay = kind === "call" ? ".call-overlay:not(.meeting-overlay)" : ".meeting-overlay";
+  await browser.run("(" + ((selector) => {
+    const room = document.querySelector(selector);
+    const media = [...room.querySelectorAll('audio,video')].filter(element => element.srcObject?.getTracks().length);
+    const senders = [...window.workspaceTestPeerConnections].filter(peer => peer.connectionState !== 'closed').flatMap(peer => peer.getSenders()).filter(sender => sender.track?.readyState === 'live');
+    window.sectionMediaBefore = { room, root: document.querySelector('.live-workspace'), socket: window.workspaceTestSockets.at(-1), socketCount: window.workspaceTestSockets.length,
+      mediaSockets: window.workspaceTestMediaSockets.slice(), openMedia: window.workspaceTestMediaSockets.filter(ws=>ws.readyState===WebSocket.OPEN),
+      media: media.map(element => ({ element, stream: element.srcObject, tracks: element.srcObject.getTracks(), time: element.currentTime })),
+      senders: senders.map(sender=>({sender,track:sender.track})), screens: (window.testScreenTracks ?? []).filter(track => track.readyState === 'live') };
+    return media.length;
+  }).toString() + ")(" + JSON.stringify(overlay) + ")");
+  assert.ok(await browser.run("window.sectionMediaBefore.media.length>0 && window.sectionMediaBefore.senders.length>0 && window.sectionMediaBefore.openMedia.length===1"), "active local and remote media and signaling attached before switching");
+  const diagnostics = [browser.intentionalAbortErrors(), browser.publisherCloseErrors()];
+  await browser.click("Back to messages");
+  await until(() => browser.shows(kind === "call" ? "Return to call" : "Return to meeting"), "media minimized");
+  for (const section of ["work", "people", "me", "home", "chat"]) {
+    await selectSection(browser, section);
+    const continuity = await browser.run("(" + (() => {
+      const before = window.sectionMediaBefore;
+      return {
+        workspace: before.root === document.querySelector('.live-workspace'),
+        room: before.room.isConnected,
+        workspaceSocket: before.socket === window.workspaceTestSockets.at(-1) && before.socket.readyState === WebSocket.OPEN && window.workspaceTestSockets.length === before.socketCount,
+        mediaSockets: before.mediaSockets.length === window.workspaceTestMediaSockets.length && before.mediaSockets.every((ws,index)=>ws===window.workspaceTestMediaSockets[index]) && before.openMedia.every(ws=>ws.readyState===WebSocket.OPEN),
+        attachedMedia: before.media.every(({element,stream,tracks})=>element.isConnected && element.srcObject===stream && tracks.every(track=>track.readyState==='live' && stream.getTracks().includes(track))),
+        publishedTracks: before.senders.every(({sender,track})=>sender.track===track && track.readyState==='live'),
+        screenCapture: before.screens.every(track=>track.readyState==='live' && window.testScreenTracks.includes(track)),
+      };
+    }).toString()+")()");
+    assert.ok(Object.values(continuity).every(Boolean), kind + " retains room, media and sockets in " + section + ": " + JSON.stringify(continuity));
+  }
+  await browser.click(kind === "call" ? "Return to call" : "Return to meeting");
+  await until(() => browser.run("window.sectionMediaBefore.room.isConnected && !window.sectionMediaBefore.room.hidden"), "original room restored");
+  await until(() => browser.run("window.sectionMediaBefore.media.some(({element,time})=>element.currentTime>time)"), "media playback continues after restoration");
+  assert.deepEqual([browser.intentionalAbortErrors(), browser.publisherCloseErrors()], diagnostics, "section changes cause no media diagnostics");
+  console.log("Active " + kind + " preserved room, media tracks and workspace/signaling sockets across all primary sections.");
+}
+
 async function verifySharedFoundation(browser) {
   if (process.env.MVP_TEST_LOOPBACK_MEDIA === "true") {
     await until(() => browser.run("Boolean(document.querySelector('.meeting-actions [aria-label=\"Start voice meeting\"]'))"), "authorized meeting header controls");
@@ -449,6 +559,7 @@ async function runScenarios() {
   await login(b, "employee-b", keys[1]);
   await renderedConversation(a, "general");
   await verifySharedFoundation(a);
+  await verifyUnifiedNavigation(a);
   await until(() => a.run("Array.from(document.querySelectorAll('.conversation-row > span:last-child')).some(row => row.textContent.trim() === 'Employee B')"), "real DM peer while channel is selected");
   assert.deepEqual(await a.run("Array.from(document.querySelectorAll('.conversation-row > span:last-child'), row => row.textContent.trim())"), ["general", "Employee B"]);
   await a.click("Sidebar");
@@ -462,7 +573,11 @@ async function runScenarios() {
   await until(() => a.run("Boolean(document.querySelector('dialog[open] input[type=search]'))"), "conversation directory");
   await a.run("Array.from(document.querySelectorAll('dialog[open] .search-results button')).find(row => row.textContent.includes('Employee B')).click()");
   await renderedConversation(a, "Employee B");
-  await a.click("Home");
+  await selectSection(a, "home");
+  await until(() => a.shows("Welcome, Employee A"), "Home opens the authenticated landing view");
+  await selectSection(a, "chat");
+  await renderedConversation(a, "Employee B");
+  await choose(a);
   await renderedConversation(a, "general");
   await until(() => a.run("document.querySelector('[aria-label=\"Send message\"]')?.disabled === true"), "empty composer disabled");
   await a.call("Emulation.setDeviceMetricsOverride", { width: 800, height: 720, deviceScaleFactor: 1, mobile: false });
@@ -565,6 +680,7 @@ async function runScenarios() {
     await Promise.all([connected(a),connected(b),audio(a),audio(b)]);
     assert.equal(await a.run("window.workspaceTestMediaSockets.filter(ws=>ws.readyState===WebSocket.OPEN).length"), 1);
     assert.equal(await b.run("window.workspaceTestMediaSockets.filter(ws=>ws.readyState===WebSocket.OPEN).length"), 1);
+    await verifyMediaSectionContinuity(a, "call");
     await action(a,"Mute microphone");
     await until(() => a.run("Boolean(document.querySelector('[aria-label=\"Unmute microphone\"]'))"),"microphone muted");
     await action(a,"Unmute microphone");
@@ -706,10 +822,11 @@ async function runScenarios() {
   if (thirdKey) {
     c = await browser(process.env.MVP_TEST_BRAVE ?? binary);
     await login(c, "employee-c", thirdKey, true, false);
-    await until(() => a.run("(() => {const button=document.querySelector('.rail button[aria-label=\"Workspace Administration\"]:not([aria-disabled=true])'); if (!button) return false; button.click(); return true;})()"), "owner administration control");
+    await openAdministration(a, until);
     await until(() => a.run("Boolean(document.querySelector('#workspace-administration button[aria-label=\"View Workspace Owner\"]'))"), "owner reads role definitions");
     await a.click("Back to workspace");
-    assert.equal(await c.run("Boolean(document.querySelector('.rail button[aria-label=\"Workspace Administration\"]'))"),false);
+    await selectSection(c, "more");
+    assert.equal(await c.run("Boolean(document.querySelector('button[aria-label=\"Workspace Administration\"]'))"),false);
     assert.equal(await c.run("fetch('/api/v1/roles?workspace_id=f0000000-0000-4000-8000-000000000001').then(response=>response.status)"),403);
     console.log("Owner administration and Intern denial passed.");
     const chooseDM = (browser, name) => browser.run("Array.from(document.querySelectorAll('.conversation-row')).find(row => row.textContent.includes(" + JSON.stringify(name) + "))?.click()");
@@ -847,9 +964,12 @@ async function runScenarios() {
     await until(() => b.run("document.querySelector('.meeting-tile .meeting-host')?.closest('figure').dataset.participantId === " + JSON.stringify(ids[0])), "organizer marked on their tile");
     assert.equal(await b.run("[...document.querySelectorAll('.meeting-tile video')].every(video => getComputedStyle(video).objectFit === 'contain')"), true);
     await takeScreenshot(b, "channel-video-meeting.png", { width: 1440, height: 900, mobile: false });
+    await verifyMediaSectionContinuity(b, "meeting");
     await b.run("window.testMeetingCameras = [...document.querySelectorAll('.meeting-tile video')]; true");
     await a.click("Share screen");
     await Promise.all([b,c].map(client => until(() => screenVisible(client), "group screen video plays")));
+    await verifyMediaSectionContinuity(a, "meeting");
+    await verifyMediaSectionContinuity(b, "meeting");
     await until(() => b.run("(" + (() => {
       const body = document.querySelector(".meeting-body");
       const screen = body.querySelector(".screen-presentations").getBoundingClientRect();
@@ -982,6 +1102,9 @@ async function runScenarios() {
     assert.equal(await b.run("fetch('/api/v1/meetings/"+secondMeeting+"/token',{method:'POST'}).then(r=>r.status)"),404);
     await until(() => b.run("!Array.from(document.querySelectorAll('.conversation-row')).some(row=>row.textContent.includes('engineering'))"), "revoked B loses channel navigation");
     for (const client of [a,b]) await until(() => client.run("!document.querySelector('.meeting-overlay')"), "policy retires the shared room");
+    await selectSection(b, "home");
+    assert.equal(await b.run("Array.from(document.querySelectorAll('.section-home .section-conversation-list button')).some(button=>button.textContent.includes('engineering'))"), false, "Home excludes revoked channels");
+    await selectSection(b, "chat");
     await until(() => {
       assert.match(secondMeeting, /^[0-9a-f-]{36}$/);
       const sql = "SELECT room_closed_at IS NOT NULL FROM channel_meetings WHERE id='" + secondMeeting + "'";

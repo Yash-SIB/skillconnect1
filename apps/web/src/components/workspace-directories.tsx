@@ -10,6 +10,7 @@ import CheckmarkCircle02Icon from "@hugeicons/core-free-icons/CheckmarkCircle02I
 import Mail01Icon from "@hugeicons/core-free-icons/Mail01Icon";
 import PlusSignIcon from "@hugeicons/core-free-icons/PlusSignIcon";
 import UserCircle02Icon from "@hugeicons/core-free-icons/UserCircle02Icon";
+import SecurityCheckIcon from "@hugeicons/core-free-icons/SecurityCheckIcon";
 import { WorkspaceAction, WorkspaceEmpty, WorkspaceLoading } from "./workspace-view-ui";
 import type { ApiConversation } from "@/lib/api/models";
 import { ApiError } from "@/lib/api/client";
@@ -188,9 +189,12 @@ function ChannelsDirectory({ adapter, conversations, revision, create, choose, o
   </>;
 }
 
-export function WorkspaceApps() {
+export function WorkspaceApps({ administration }: { administration?: { checking: boolean; open: () => void } }) {
   return <main className="workspace-page"><WorkspacePageHeading title="Apps" icon={GridViewIcon} />
     <div className="workspace-page-scroll"><div className="workspace-page-content">
+      {administration && <section className="section-card"><h2>Administration</h2><p>Manage workspace settings and permissions available to your account.</p>
+        <WorkspaceAction icon={SecurityCheckIcon} aria-label="Workspace Administration" aria-disabled={administration.checking || undefined}
+          onClick={() => { if (!administration.checking) administration.open(); }}>Workspace Administration</WorkspaceAction></section>}
       <WorkspaceEmpty icon={GridViewIcon} title="No connected apps">App connections will be available when approved provider integrations are configured.</WorkspaceEmpty>
     </div></div>
   </main>;

@@ -1,5 +1,5 @@
 import { messagePlainText } from "@/lib/rich-message";
-import { Fragment, useEffect, useLayoutEffect, useRef } from "react";
+import { Fragment, useEffect, useImperativeHandle, useLayoutEffect, useRef } from "react";
  import { conversationLabel, type Conversation, type Message, type Panel } from "@/lib/workspace/models";
 import { Icon, type IconName } from "./icon";
 import { MessageContent } from "./message-content";
@@ -80,9 +80,10 @@ function ChannelWelcome({ conversation, empty, open }: { conversation: Conversat
   );
 }
 
-export function MessageList({ conversation, messages, open, target, historyControl, live, showBeginning, sentId, actions, edit, jump, unreadId, openProfile }: {
+export function MessageList({ conversation, messages, open, target, historyControl, live, visible = true, captureScroll, showBeginning, sentId, actions, edit, jump, unreadId, openProfile }: {
   conversation: Conversation; messages: Message[]; open?: (panel: Panel) => void; target?: { id: string }; historyControl?: React.ReactNode;
-  live?: boolean; showBeginning?: boolean; sentId?: string;
+  live?: boolean; visible?: boolean; showBeginning?: boolean; sentId?: string;
+  captureScroll?: React.Ref<() => void>;
   actions?: (message: Message) => React.ReactNode;
   edit?: (message: Message) => React.ReactNode;
   jump?: (id: string) => void;
@@ -95,10 +96,19 @@ export function MessageList({ conversation, messages, open, target, historyContr
   const lastFromProfile = latest?.author.id === "you";
   const firstId = messages[0]?.id;
   const follow = useRef(true);
-  const previous = useRef<{ firstId?: string; firstTop: number; sentId?: string }>(null);
+  const lastScroll = useRef(0);
+  const wasHidden = useRef(false);
+  const previous = useRef<{ firstId?: string; latestId?: string; firstTop: number; sentId?: string }>(null);
   const empty = messages.length === 0;
   const byId = new Map(messages.map(message => [message.id, message]));
   const showWelcome = !conversation.person && (live ? showBeginning : open && (conversation.id === "general" || empty));
+
+  useImperativeHandle(captureScroll, () => () => {
+    const container = scroll.current;
+    if (!container?.clientHeight) return;
+    lastScroll.current = container.scrollTop;
+    follow.current = container.scrollHeight - container.clientHeight - container.scrollTop < 64;
+  }, []);
 
   useEffect(() => {
     const container = scroll.current;
@@ -116,7 +126,7 @@ export function MessageList({ conversation, messages, open, target, historyContr
   const targetPresent = target !== undefined && byId.has(target.id);
   useEffect(() => {
     const container = scroll.current;
-    if (!live || !container || !target || !targetPresent) return;
+    if (!live || !container || !container.clientHeight || !target || !targetPresent) return;
     const row = document.getElementById("message-" + target.id);
     if (!row || !container.contains(row)) return;
     follow.current = false;
@@ -127,6 +137,12 @@ export function MessageList({ conversation, messages, open, target, historyContr
   useLayoutEffect(() => {
     const container = scroll.current;
     if (!live || !container) return;
+    if (!visible || !container.clientHeight) { wasHidden.current = true; return; }
+    const restoring = wasHidden.current;
+    if (restoring) {
+      container.scrollTop = lastScroll.current;
+      wasHidden.current = false;
+    }
 
     const top = (id: string) => {
       const row = document.getElementById("message-" + id);
@@ -135,19 +151,23 @@ export function MessageList({ conversation, messages, open, target, historyContr
         : undefined;
     };
     const old = previous.current;
-    if (follow.current || (sentId && sentId !== old?.sentId)) {
+    const unchanged = restoring && old?.firstId === firstId && old?.latestId === latestId && old?.sentId === sentId;
+    if (!unchanged && (follow.current || (sentId && sentId !== old?.sentId))) {
       container.scrollTop = container.scrollHeight;
       follow.current = true;
-    } else if (old?.firstId) {
+    } else if (!unchanged && old?.firstId) {
       const anchor = top(old.firstId);
       if (anchor !== undefined) container.scrollTop += anchor - old.firstTop;
     }
-    previous.current = { firstId, firstTop: firstId ? (top(firstId) ?? 0) : 0, sentId };
-  }, [firstId, latestId, live, sentId, showBeginning]);
+    previous.current = { firstId, latestId, firstTop: firstId ? (top(firstId) ?? 0) : 0, sentId };
+    lastScroll.current = container.scrollTop;
+  }, [firstId, latestId, live, sentId, showBeginning, visible]);
 
   return (
     <div className="timeline" ref={scroll} role="region" aria-label="Conversation history" tabIndex={0} onScroll={live ? (event) => {
       const { scrollHeight, clientHeight, scrollTop } = event.currentTarget;
+      if (!clientHeight) return;
+      lastScroll.current = scrollTop;
       follow.current = scrollHeight - clientHeight - scrollTop < 64;
     } : undefined}>
       <div className={`timeline-content ${empty ? "timeline-empty" : ""}`}>

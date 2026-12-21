@@ -335,3 +335,78 @@ In the first media run, the existing assertion expected intentional-abort diagno
 All browser tests used fresh clones of the verified disposable synthetic PostgreSQL template on loopback port 55459. The temporary gateway, Next.js, SFU and owned disposable PostgreSQL cluster were stopped, and their listening ports cleared. No permanent database, new dependencies, backend source, migration, API contract, auth/RBAC implementation or media security configuration was changed. The Phase 1.1 Go results remain applicable to the unchanged backend.
 
 Five tracked paths are modified: the global stylesheet, login stylesheet, chat heading, browser regression script and this audit document. Git remains on `dev` at `09e0d39`, aligned with local `origin/dev`. The index is empty, there are no nonignored untracked files, and the local screenshot/fixture evidence is excluded from Git. Phase 1.2B is ready for review and commit with the intermittent media diagnostic observation recorded. No commit, push or Phase 1.2C implementation was performed.
+
+## 16. Phase 1.2C unified application shell
+
+Starting checkpoint: `f9c244b feat(web): establish shared UI foundations` on `dev`, aligned with local `origin/dev`. The starting worktree was clean. Both local Apple Design skills were available in the runtime catalog and were reviewed alongside the Phase 1.2B tokens, design and motion guidelines.
+
+### Architecture and module integration
+
+The shell remains within the existing authenticated `/workspace` route. The six primary destinations are registered in `apps/web/src/lib/workspace/sections.ts`; `NavigationRail` renders the registered labels and icons and marks the active section. The existing workspace sidebar retains conversation navigation and direct shortcuts into productivity and discovery tools. `LiveWorkspace` retains the existing tool/account/admin view state and derives the selected section from it. Home is the default authenticated landing view. Existing conversation/message deep links select Chat. Section changes are local view transitions consistent with existing tool switching, so they add no browser history entries or route-level workspace remounts.
+
+`LiveWorkspaceEntry` stays keyed by authenticated workspace and realtime configuration. The adapter, account data, socket, subscription state, conversation identity, drafts, pending sends, notification inbox, calls and meetings stay inside that persistent workspace. Chat is hidden when another tool is active and remains mounted with the existing conversation key. The timeline takes a synchronous scroll snapshot before section switches and restores the position when revealed; when new content arrives while hidden, the existing follow/anchor behavior applies. Call and meeting surfaces are persistent siblings, retain their own room keys and minimize/return controls, and are independent of the selected section.
+
+| Section | Functional implementation |
+| --- | --- |
+| Home | Authenticated greeting, authorized conversation links/unread summary, notification count and inbox, due reminders, and shortcuts. Loading/error/empty states use current API resources. |
+| Chat | Original conversation lists, messages, composer, search, stars, member actions, direct calls and channel meetings. |
+| Work | Existing Saved/To-dos library with a Reminders view sharing the same personal message API and source-message navigation. |
+| People | Existing directory tabs, search/filtering, public profile panels, authorized channel discovery and direct-message actions. |
+| Me | Current authenticated identity and availability, profile, status editor, existing account settings/notification preferences and sign-out. |
+| More | Existing Apps view with its explicit integration availability state and capability-gated Workspace Administration. The existing admin permission evaluator and server checks still determine access, including revocation and dirty-form confirmation. |
+
+To add a future module, register its section destination and tool mapping, use the current authorized adapter and capability checks to expose its entry point, and render the feature inside the existing workspace content slot. For section-specific subviews, use the corresponding grouping and existing shared page heading, controls and tokens. Administration demonstrates the required permission gating through the existing `adminSections` evaluator. Keep section/module identity out of workspace, call, meeting and socket keys; key only a feature child when its data identity changes. The module registry contains implemented destinations only.
+
+The visual hierarchy uses the existing dark semantic roles, a persistent labeled rail, visible selected state, and compact 44px-or-larger primary navigation controls. Home and Me use responsive content cards and existing controls. The narrow rail preserves the chat composer's available vertical space, with scrolling when space is limited. No motion library, overlay effects, alternate appearance settings, backend changes or migrations are required.
+
+### Recommended next sequence: Employee and Organization Foundation with Home Dashboard
+
+1. Agree on the approved employee identity, profile field schema and organization structure, including department and reporting relationships. Confirm the source of truth, role-based field visibility, data minimization, ownership and acceptance criteria. Inventory the existing authenticated account and directory APIs before designing any new fields.
+2. Implement the smallest Employee and Organization Foundation increment within the existing Me and People surfaces. Reuse approved employee identity and authorization, add data validation and error states, and test own/public/restricted access, refresh behavior and permission revocation.
+3. Establish actual Home Dashboard data contracts and module ownership after the foundation is verified. Extend the current Home view with independently authorized, tested summaries from completed modules only. Retain explicit loading, error and empty states.
+4. Add further Humans of SIB functions in small independently tested increments within their registered navigation groupings. Validate keyboard accessibility, responsive behavior and active communications when integrating each.
+5. Prioritize demo stability before the 26 December feature freeze and 28 December 2026 CEO demonstration. Keep the production security gates on their approved tracks. Implement LIA last, after every other functional module is complete and tested.
+
+### Responsive, accessibility and continuity evidence
+
+The browser regression validates all six sections at 320, 375, 640, 768, 920, 1024 and 1440px, plus 320×420. It verifies document and page widths, primary navigation hit regions of at least 44×44px, selected section semantics, keyboard order and activation, Chat heading focus, full channel title and reachable composer. The supplemental navigation test opens the actual notification inbox from Home and checks own-profile and account-settings opener focus restoration from Me. The existing reduced-motion assertion passes. Computed semantic color pairs for the new surfaces include muted text/rail 8.89:1, text/raised surface 12.68:1, muted text/surface 8.18:1, control border/raised surface 3.77:1, selected text/selected surface 10.03:1 and focus/rail 7.35:1. The project continues to target WCAG 2.2 AA, with full assistive technology and physical device acceptance still pending.
+
+Prior visual evidence is under ignored `local-private/phase-1.2b-09e0d39/screenshots/visual-media/`. Phase 1.2C final visual evidence is in `local-private/phase-1.2c-f9c244b/screenshots/media-fifth/` and `media-sixth/`, including `shell-home-1440.png`, `shell-home-320-420.png`, `shell-work-1440.png`, `shell-people-1440.png`, `shell-me-1440.png`, `shell-more-1440.png`, `foundation-channel-320-800.png` and the existing direct video, meeting and normal/expanded screen-sharing captures. Both sets contain synthetic employee fixtures only. The new Home, Work and Me views were visually inspected at desktop width. Home was also inspected at narrow and short widths; all sections passed the measured responsive checks.
+
+Each final full media run snapshots the original workspace element, room overlay, workspace socket, full signaling socket list and open connection, attached media elements and stream/track identity, local RTP sender track identity, and active synthetic screen capture tracks. It minimizes the active room through its existing Back to messages control, switches Work → People → Me → Home → Chat, then restores the same room and confirms advancing media playback. Each run exercises a direct voice call, a three-employee video meeting before sharing, and both presenter and viewer during screen sharing. Across both runs all eight continuity exercises passed. Existing screen-share expansion/restoration, native capture stop/restart, microphone/camera failure and recovery, presenter/organizer permission, revoked access, logout, intentional-abort and publisher-close assertions also remained active and passed. The previous Phase 1.2B intermittent teardown diagnostic did not recur in these two independent complete runs. Both runs denied previously issued synthetic credentials after confirmed meeting closure and revocation. The production LiveKit security release gate remains open.
+
+### Verification attempts and corrections
+
+| Run / scenario | Actual outcome |
+| --- | --- |
+| `media-first` | FAIL before media at the 320px primary rail hit region check. Adjusted compact rail padding. |
+| `media-second` | FAIL before media at 640px, where all six primary buttons measured 43px wide. Adjusted rail inline padding at the other widths. |
+| `media-third` | Responsive checks passed. FAIL before media at keyboard focus after activating the already-selected Chat button. Replaced that test action with a browser Space-key activation from Home and verified the actual Chat selection and heading focus. |
+| `profile-message-actions` | Profile and rich composer passed. FAIL at the newly added populated timeline restoration assertion. Captured the exact visible viewport synchronously before hiding Chat and restored it when the content identity was unchanged. |
+| `media-fourth` | Unified navigation, keyboard focus, draft, socket and layout checks passed. FAIL before media when the original Home action still expected a reset to general. Updated that assertion to verify the new authenticated Home view, then return to the same DM and explicitly choose general. |
+| `profile-message-actions-retry` | PASS, including persisted reminder source navigation, populated timeline restoration and the existing message action assertions. |
+| `media-fifth` and `media-sixth` | PASS, both exit 0 using independent verified synthetic database clones. Full messaging, notifications, RBAC, media and teardown assertions passed. |
+
+All original authorization, media lifecycle and error diagnostic assertions remain in place. The logs of the earlier attempts are preserved alongside the final runs in ignored `local-private/phase-1.2c-f9c244b/`. The pre-media layout and test failures are recorded above rather than treated as completed media runs.
+
+### Final regression and Git verification
+
+| Check | Final actual result |
+| --- | --- |
+| Root `npm.cmd test` | PASS, 59 tests, zero failures and skips. |
+| Root `npm.cmd run lint` | PASS, exit 0 after final test additions. |
+| `apps/web` TypeScript `node node_modules/typescript/bin/tsc --noEmit` | PASS, exit 0. |
+| Root `npm.cmd run build` | PASS, production compile, TypeScript and static route generation. |
+| Navigation, authorized Home/Me views, keyboard, responsive, reduced motion | PASS in both complete media suites. |
+| Messaging and reconnect, notifications | PASS in both complete media suites. |
+| Sidebar and directories | PASS, final `directories-retry` exited 0. |
+| Profile, rich composer and message actions | PASS, final `profile-message-actions-retry2` exited 0, including the new reminder and populated scroll assertions. |
+| Administration and RBAC | PASS, final `admin-retry` exited 0, including role revocation, unsaved admin state and server denial. |
+| Synthetic media | PASS, two independent complete final runs, all eight section-switch continuity exercises, existing permission and diagnostic checks. |
+| Browser script syntax and Git whitespace | PASS. |
+
+Every test database was independently cloned from the previously verified three-user synthetic template on loopback port 55459, after confirming its exact disposable data directory, database identity, workspace and message counts. The runner checked the SFU TCP and UDP bindings and restricted them to loopback. All owned gateway, Next.js, SFU and disposable PostgreSQL processes were stopped, and their listening ports cleared. No permanent database access, package installation, authentication/RBAC or media-security change, backend change, migration, or API contract change occurred.
+
+The final commit-eligible changes comprise eleven modified tracked files and two new untracked source files (`workspace-sections.tsx` and `lib/workspace/sections.ts`). All synthetic screenshots, logs and fixture files remain Git-excluded. The index is empty, and `dev` and local `origin/dev` remain at `f9c244b`. Phase 1.2C is ready for review and commit. Production identity, strict LiveKit admission/revocation, physical-device acceptance, and full accessibility acceptance remain separate release gates. No commit, push or subsequent business module implementation was performed.
+
+On resumption, the disposable cluster reported no server running. A read-only process identity check found no matching Phase 1.2C PostgreSQL, gateway, Next.js, LiveKit or browser automation processes. The fixture listener ports 55459, 13001, 18081, 17880 and UDP 17882 were clear. Existing final browser results were revalidated from their logs and retained. The final application source predates the successful production build and both full media runs, and the last test-only addition predates the second complete run. A credential-pattern scan of added tracked and new source content found zero matches. No further application changes or fixture restarts were necessary.

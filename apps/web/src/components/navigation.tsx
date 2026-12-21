@@ -11,7 +11,8 @@ import PlusSignIcon from "@hugeicons/core-free-icons/PlusSignIcon";
 import StarIcon from "@hugeicons/core-free-icons/StarIcon";
 import Task01Icon from "@hugeicons/core-free-icons/Task01Icon";
 import UserMultiple02Icon from "@hugeicons/core-free-icons/UserMultiple02Icon";
-import { useId, useState, type ReactNode } from "react";
+import { type ReactNode } from "react";
+import { workspaceSections, type WorkspaceSection, type WorkspaceTool } from "@/lib/workspace/sections";
 import { setupTasks, type Conversation, type Panel, type Person, type Task } from "@/lib/workspace/models";
 import { appIds, AppIcon, demoApps } from "./apps";
 import { Icon, type IconName } from "./icon";
@@ -19,32 +20,10 @@ import { Avatar, BrandMark, IconButton } from "./ui";
 
 type OpenPanel = (panel: Panel) => void;
 
-type AdminNavigation = { active: boolean; checking: boolean; open: () => void };
-
-function AdminRailButton({ active, checking, open }: AdminNavigation) {
-  const hintId = useId();
-  const [hint, setHint] = useState<{ top: number; left: number }>();
-  function show(button: HTMLButtonElement) {
-    const bounds = button.getBoundingClientRect();
-    setHint({ top: bounds.top, left: bounds.right + 8 });
-  }
-  return <>
-    <button type="button" className={active ? "rail-link rail-active" : "rail-link"} aria-label="Workspace Administration"
-      aria-describedby={hintId} aria-controls={active ? "workspace-administration" : undefined} aria-current={active ? "page" : undefined} aria-disabled={checking || undefined}
-      onFocus={event => show(event.currentTarget)} onBlur={() => setHint(undefined)}
-      onPointerEnter={event => { if (event.pointerType !== "touch") show(event.currentTarget); }}
-      onPointerLeave={event => { if (event.currentTarget !== document.activeElement) setHint(undefined); }}
-      onKeyDown={event => { if (event.key === "Escape") setHint(undefined); }}
-      onClick={() => { if (!checking) { setHint(undefined); open(); } }}>
-      <span className="rail-link-icon"><Icon name="shield" /></span><span className="rail-link-label">Admin</span>
-    </button>
-    <span id={hintId} role="tooltip" className="rail-tooltip" hidden={!hint} style={hint}>Workspace Administration</span>
-  </>;
-}
-
-export function NavigationRail({ profile, open, home, sidebar, administration, employeeMenu }: {
+export function NavigationRail({ profile, open, home, sidebar, sections, employeeMenu }: {
   profile?: Person; open?: OpenPanel; home: () => void;
-  sidebar?: { expanded: boolean; toggle: () => void }; administration?: AdminNavigation; employeeMenu?: ReactNode;
+  sidebar?: { expanded: boolean; toggle: () => void }; employeeMenu?: ReactNode;
+  sections?: { active: WorkspaceSection; select: (section: WorkspaceSection) => void; unread: number };
 }) {
   const links: { icon: IconName; label: string; action: () => void }[] = [
     { icon: "home", label: "Home", action: home },
@@ -52,17 +31,21 @@ export function NavigationRail({ profile, open, home, sidebar, administration, e
     { icon: "grid", label: "Apps & Tools", action: () => open?.("apps") },
   ];
   return (
-    <nav className="rail" aria-label="Primary">
+    <nav className={sections ? "rail unified-rail" : "rail"} aria-label="Primary">
       <button type="button" className="workspace-mark" aria-label="Skillinabox workspace" onClick={home}><BrandMark /></button>
-      {links.filter(({ icon }) => icon === "home" || open).map(({ icon, label, action }) => (
-        <button key={icon} type="button" className={`rail-link ${icon === "home" && !administration?.active ? "rail-active" : ""}`} onClick={action}>
+      {sections ? workspaceSections.map(({ id, icon, label }) => <button key={id} type="button"
+        data-section={id} className={`rail-link ${sections.active === id ? "rail-active" : ""}`}
+        aria-current={sections.active === id ? "page" : undefined} onClick={() => sections.select(id)}>
+        <span className="rail-link-icon"><Icon name={icon} />{id === "chat" && sections.unread > 0 && <span className="section-unread" aria-hidden="true">{sections.unread > 9 ? "9+" : sections.unread}</span>}</span>
+        <span className="rail-link-label">{label}</span>{id === "chat" && sections.unread > 0 && <span className="sr-only">, {sections.unread} unread conversations</span>}
+      </button>) : links.filter(({ icon }) => icon === "home" || open).map(({ icon, label, action }) => (
+        <button key={icon} type="button" className={`rail-link ${icon === "home" ? "rail-active" : ""}`} onClick={action}>
           <span className="rail-link-icon"><Icon name={icon} /></span><span className="rail-link-label">{label}</span>
         </button>
       ))}
       {sidebar && <button type="button" className="rail-link rail-sidebar" aria-expanded={sidebar.expanded} aria-controls="workspace-sidebar" onClick={sidebar.toggle}>
         <span className="rail-link-icon"><Icon name="menu" /></span><span className="rail-link-label">Sidebar</span>
       </button>}
-      {administration && <AdminRailButton {...administration} />}
       {employeeMenu && <div className="rail-bottom">{employeeMenu}</div>}
       {open && profile && <div className="rail-bottom">
         <IconButton icon="plus" label="Add workspace" className="add-workspace" onClick={() => open("workspace")} />
@@ -125,7 +108,6 @@ export function SetupChecklist({ done, open, focusComposer }: { done: Task[]; op
   );
 }
 
-export type WorkspaceTool = "saved" | "todo" | "directories" | "apps";
 const workspaceLinks = [
   { id: "saved", label: "Saved", icon: Bookmark02Icon },
   { id: "todo", label: "To-dos", icon: Task01Icon },

@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
 
+export async function openAdministration(browser, until) {
+  await browser.run("document.querySelector('[data-section=more]').click()");
+  await until(() => browser.run("(() => { const button = document.querySelector('button[aria-label=\"Workspace Administration\"]:not([aria-disabled=true])'); if (!button || !button.getClientRects().length) return false; button.click(); return true; })()"), "administration control is ready in More");
+  await until(() => browser.run("Boolean(document.querySelector('#workspace-administration'))"), "administration opens");
+}
+
 export async function verifyAdministration(browser, until) {
   const shown = text => until(() => browser.shows(text), text);
   const read = label => browser.run("(" + (label => {
@@ -31,15 +37,16 @@ export async function verifyAdministration(browser, until) {
   const roleName = "QA role " + Date.now();
   const sales = "Sales QA " + Date.now();
 
-  const openAdmin = () => until(() => browser.run("(() => { const button = document.querySelector('.rail button[aria-label=\"Workspace Administration\"]:not([aria-disabled=true])'); if (!button) return false; button.click(); return true; })()"), "administration rail item is ready");
-  await until(() => browser.run("Boolean(document.querySelector('.rail button[aria-label=\"Workspace Administration\"]'))"), "owner administration rail item");
-  assert.deepEqual(await browser.run("Array.from(document.querySelectorAll('.rail .rail-link'), button=>button.textContent.trim())"), ["Home", "Sidebar", "Admin"]);
+  const openAdmin = () => openAdministration(browser, until);
+  await browser.run("document.querySelector('[data-section=more]').click()");
+  await until(() => browser.run("Boolean(document.querySelector('button[aria-label=\"Workspace Administration\"]'))"), "owner administration item in More");
+  assert.deepEqual(await browser.run("Array.from(document.querySelectorAll('.rail [data-section]'), button=>button.dataset.section)"), ["home", "chat", "work", "people", "me", "more"]);
   assert.equal(await browser.run("Array.from(document.querySelectorAll('#workspace-sidebar button')).some(button=>button.textContent.trim()==='Workspace Administration' || button.getAttribute('aria-label')==='Workspace Administration')"), false);
   await browser.call("Page.bringToFront");
-  await browser.run("document.querySelector('.rail-sidebar').focus()");
+  await browser.run("document.querySelector('.section-card h2').closest('section').querySelector('button').focus()");
   await browser.call("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
   await browser.call("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
-  await until(() => browser.run("Array.from(document.querySelectorAll('.rail [role=tooltip]')).some(item=>!item.hidden && item.textContent==='Workspace Administration')"), "keyboard-accessible tooltip");
+  await until(() => browser.run("(() => {const button=document.querySelector('button[aria-label=\"Workspace Administration\"]');button.focus();return button.matches(':focus-visible') && getComputedStyle(button).outlineStyle==='solid' && button.textContent.trim()==='Workspace Administration';})()"), "keyboard-visible, fully labeled administration control");
   await openAdmin();
   await until(() => browser.run("Boolean(document.querySelector('main#workspace-administration'))"), "dedicated main panel");
   await browser.run("(" + (() => {
@@ -256,8 +263,9 @@ export async function verifyAdminRevocation(owner, employee, until, employeeId, 
   }).toString() + ")(" + JSON.stringify(employeeId) + ")");
   assert.equal(assignment.status, 200);
   assert.ok(assignment.id);
-  const control = "'.rail button[aria-label=\"Workspace Administration\"]'";
-  await until(() => employee.run("Boolean(document.querySelector(" + control + "))"), "granted admin receives rail item");
+  const control = "'button[aria-label=\"Workspace Administration\"]'";
+  await employee.run("document.querySelector('[data-section=more]').click()");
+  await until(() => employee.run("Boolean(document.querySelector(" + control + "))"), "granted admin receives More item");
   await until(async () => {
     if (await employee.run("Boolean(document.querySelector('#workspace-administration'))")) return true;
     await employee.run("document.querySelector(" + control + ")?.click()");
@@ -284,7 +292,8 @@ export async function verifyAdminRevocation(owner, employee, until, employeeId, 
 }
 
 export async function verifyNoAdmin(browser) {
-  assert.equal(await browser.run("Boolean(document.querySelector('.rail button[aria-label=\"Workspace Administration\"], #workspace-administration'))"), false);
+  await browser.run("document.querySelector('[data-section=more]').click()");
+  assert.equal(await browser.run("Boolean(document.querySelector('button[aria-label=\"Workspace Administration\"], #workspace-administration'))"), false);
   assert.equal(await browser.run("(async()=>{const {workspaceId}=await fetch('/api/mvp/session').then(r=>r.json());return fetch('/api/v1/roles?workspace_id='+workspaceId).then(r=>r.status)})()"), 403);
   assert.equal(browser.duplicateKeyWarnings(), 0);
   assert.equal(browser.clientErrors(), 0);

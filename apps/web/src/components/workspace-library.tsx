@@ -6,6 +6,7 @@ import Search01Icon from "@hugeicons/core-free-icons/Search01Icon";
 import ArrowUpRight01Icon from "@hugeicons/core-free-icons/ArrowUpRight01Icon";
 import BookmarkRemove01Icon from "@hugeicons/core-free-icons/BookmarkRemove01Icon";
 import Calendar03Icon from "@hugeicons/core-free-icons/Calendar03Icon";
+import AlarmClockIcon from "@hugeicons/core-free-icons/AlarmClockIcon";
 import CheckmarkSquare01Icon from "@hugeicons/core-free-icons/CheckmarkSquare01Icon";
 import CancelCircleIcon from "@hugeicons/core-free-icons/CancelCircleIcon";
 import SquareIcon from "@hugeicons/core-free-icons/SquareIcon";
@@ -34,8 +35,8 @@ export function LibrarySearch({ label, value, change }: { label: string; value: 
   </label>;
 }
 
-export function WorkspaceLibrary({ mode, api, items, failed, refresh, conversations, timezone, now, openMessage, onError }: {
-  mode: "saved" | "todo"; api: MessageAPI; items?: PersonalItem[]; failed: boolean; refresh: () => void;
+export function WorkspaceLibrary({ mode, selectMode, api, items, failed, refresh, conversations, timezone, now, openMessage, onError }: {
+  mode: "saved" | "todo" | "reminder"; selectMode: (mode: "saved" | "todo" | "reminder") => void; api: MessageAPI; items?: PersonalItem[]; failed: boolean; refresh: () => void;
   conversations: Conversation[]; timezone: string; now: number; openMessage: (conversation: string, message: string) => void; onError: (error: unknown) => void;
 }) {
   const [query, setQuery] = useState("");
@@ -46,7 +47,8 @@ export function WorkspaceLibrary({ mode, api, items, failed, refresh, conversati
   const [notice, setNotice] = useState("");
   const changing = useRef(false);
   const todo = mode === "todo";
-  const title = todo ? "To-dos" : "Saved";
+  const reminder = mode === "reminder";
+  const title = todo ? "To-dos" : reminder ? "Reminders" : "Saved";
   const list = items?.filter(item => item.kind === mode);
   const names = new Map(conversations.map(channel => [channel.id, conversationLabel(channel)]));
   const term = query.trim().normalize().toLowerCase();
@@ -63,13 +65,15 @@ export function WorkspaceLibrary({ mode, api, items, failed, refresh, conversati
   }
 
   return <main className="workspace-page">
-    <WorkspacePageHeading title={title} icon={todo ? Task01Icon : Bookmark02Icon}>
-      {!todo && <WorkspaceAction icon={BookmarkRemove01Icon} tone="danger" disabled={!list?.length || failed || busy} onClick={() => setClear(true)}>Clear all saved</WorkspaceAction>}
+    <WorkspacePageHeading title={title} icon={todo ? Task01Icon : reminder ? AlarmClockIcon : Bookmark02Icon}>
+      {mode === "saved" && <WorkspaceAction icon={BookmarkRemove01Icon} tone="danger" disabled={!list?.length || failed || busy} onClick={() => setClear(true)}>Clear all saved</WorkspaceAction>}
     </WorkspacePageHeading>
     <div className="workspace-page-scroll">
       <div className="workspace-page-content">
+        <nav className="section-subnav" aria-label="Work views">{([['saved', 'Saved'], ['todo', 'To-dos'], ['reminder', 'Reminders']] as const).map(([id, label]) =>
+          <button type="button" key={id} className="workspace-action" aria-current={mode === id ? "page" : undefined} onClick={() => selectMode(id)}>{label}</button>)}</nav>
         <div className="library-tools">
-          <LibrarySearch label={todo ? "Search to-dos" : "Search saved messages"} value={query} change={setQuery} />
+          <LibrarySearch label={todo ? "Search to-dos" : reminder ? "Search reminders" : "Search saved messages"} value={query} change={setQuery} />
           {todo && <fieldset className="todo-filter">
             <legend className="sr-only">Filter to-dos by status</legend>
             {(["all", "open", "completed"] as const).map(status => <label key={status}>
@@ -82,9 +86,9 @@ export function WorkspaceLibrary({ mode, api, items, failed, refresh, conversati
         {notice && <p role="status" className="library-notice">{notice}</p>}
         {failed ? <WorkspaceLoadError message="Could not load your items." retry={refresh} />
           : !list ? <WorkspaceLoading label={"Loading " + title} />
-          : !filtered?.length ? <WorkspaceEmpty icon={todo ? Task01Icon : Bookmark02Icon}
-            title={list.length ? "No matching items" : todo ? "No to-dos yet" : "No saved messages yet"}>
-            {list.length ? "Try a different search or filter." : todo ? "Add a to-do from a message or move a saved message here." : "Save a message from its actions menu to find it here later."}
+          : !filtered?.length ? <WorkspaceEmpty icon={todo ? Task01Icon : reminder ? AlarmClockIcon : Bookmark02Icon}
+            title={list.length ? "No matching items" : todo ? "No to-dos yet" : reminder ? "No reminders yet" : "No saved messages yet"}>
+            {list.length ? "Try a different search or filter." : todo ? "Add a to-do from a message or move a saved message here." : reminder ? "Set a reminder from a message’s actions menu." : "Save a message from its actions menu to find it here later."}
           </WorkspaceEmpty>
           : <ul className="workspace-item-list personal-card-list">{filtered.map(item => {
             const source = item.available ? names.get(item.conversation_id) : undefined;
@@ -94,19 +98,20 @@ export function WorkspaceLibrary({ mode, api, items, failed, refresh, conversati
                 <div className="workspace-item-meta">
                   {item.available && item.sender && (!todo ? <strong>{item.sender}</strong> : <span>From {item.sender}</span>)}
                   {source && <span className="library-origin">{source}</span>}
-                  <span>{todo ? "Created " : "Saved "}<time dateTime={item.created_at}>{formatProfileTime(item.created_at, timezone, "date")}</time></span>
+                  <span>{todo || reminder ? "Created " : "Saved "}<time dateTime={item.created_at}>{formatProfileTime(item.created_at, timezone, "date")}</time></span>
                 </div>
-                {(todo || !item.available || !item.preview) && <h2>{item.available ? item.title || item.preview || (todo ? "To-do" : "Saved message") : "Message no longer available"}</h2>}
+                {(todo || reminder || !item.available || !item.preview) && <h2>{item.available ? item.title || item.preview || (todo ? "To-do" : reminder ? "Reminder" : "Saved message") : "Message no longer available"}</h2>}
                 {item.available && item.preview && (!todo || item.title) && <p className="library-preview" dir="auto">{item.preview}</p>}
                 {todo && <div className="workspace-item-meta task-status-line">
                   <span className="library-tag" data-completed={Boolean(item.completed)}>{item.completed ? "Completed" : "Open"}</span>
                   {due?.urgency && <span className="library-tag" data-urgency={due.urgency}>{due.urgency}</span>}
                   {due && <span className="task-due"><HugeiconsIcon icon={Calendar03Icon} size={16} aria-hidden />Due <time dateTime={item.due_at}>{due.date}</time></span>}
                 </div>}
+                {reminder && item.due_at && <p className="task-due"><HugeiconsIcon icon={Calendar03Icon} size={16} aria-hidden /><time dateTime={item.due_at}>{formatProfileTime(item.due_at, timezone, "date")} {formatProfileTime(item.due_at, timezone, "clock")}</time>{now >= Date.parse(item.due_at) && " · Due"}</p>}
               </div>
               <div className="workspace-item-actions">
                 {item.available && <WorkspaceAction icon={ArrowUpRight01Icon} onClick={() => openMessage(item.conversation_id, item.message_id)}>Open message</WorkspaceAction>}
-                {item.available && (todo
+                {item.available && !reminder && (todo
                   ? <WorkspaceAction icon={item.completed ? CheckmarkSquare01Icon : SquareIcon} tone="accent" disabled={busy}
                     aria-pressed={Boolean(item.completed)} onClick={() => void change(() => api.setPersonal(item.conversation_id, item.message_id, "todo",
                       { title: item.title, due_at: item.due_at, completed: !item.completed }), item.completed ? "To-do reopened." : "To-do completed.")}>
@@ -114,7 +119,7 @@ export function WorkspaceLibrary({ mode, api, items, failed, refresh, conversati
                   </WorkspaceAction>
                   : <WorkspaceAction icon={Task01Icon} tone="accent" disabled={busy} onClick={() => void change(() => api.moveSaved(item.id), "Moved to To-dos.")}>Move to To-dos</WorkspaceAction>)}
                 <WorkspaceAction icon={todo ? CancelCircleIcon : BookmarkRemove01Icon} tone="danger" disabled={busy}
-                  onClick={() => void change(() => api.removePersonal(item.id), "Item removed.")}>{todo ? "Remove" : "Remove from Saved"}</WorkspaceAction>
+                  onClick={() => void change(() => api.removePersonal(item.id), "Item removed.")}>{reminder ? "Dismiss" : todo ? "Remove" : "Remove from Saved"}</WorkspaceAction>
               </div>
             </li>;
           })}</ul>}

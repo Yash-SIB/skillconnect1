@@ -154,6 +154,13 @@ export async function verifyMessageActions(owner, employee, third, until, send, 
   await owner.click("In 20 minutes");
   await dialogClick(owner, "Save");
   await until(() => inRow(owner, id, "row.innerText.includes('Reminder saved.')"), "reminder persisted");
+  await owner.run("document.querySelector('[data-section=work]').click()");
+  await until(() => owner.run("Boolean(document.querySelector('.section-subnav'))"), "Work navigation opens the message library");
+  await owner.run("Array.from(document.querySelectorAll('.section-subnav button')).find(button=>button.textContent==='Reminders').click()");
+  await until(() => owner.run("document.querySelector('.workspace-page-heading h1')?.textContent==='Reminders' && Boolean(document.querySelector('.personal-card-list li time[datetime]'))"), "Work lists persisted reminder and due time");
+  await owner.run("Array.from(document.querySelectorAll('.personal-card-list button')).find(button=>button.textContent.trim()==='Open message').click()");
+  await until(() => inRow(owner, id, "row.classList.contains('message-target')"), "Work reminder returns to its source message");
+  assert.equal(await owner.run("document.querySelector('.live-workspace').dataset.activeSection"), "chat");
   await openPersonal(owner);
   await dialogClick(owner, "To-dos");
   await until(() => owner.shows("Browser follow-up"), "list private to-do");
@@ -217,6 +224,12 @@ export async function verifyMessageActions(owner, employee, third, until, send, 
 
   await owner.call("Page.bringToFront");
   await moveTrigger("18");
+  await owner.run("window.scrollBeforeSectionSwitch=document.querySelector('.timeline').scrollTop; document.querySelector('[data-section=home]').click()");
+  await until(() => owner.run("document.querySelector('.live-workspace').dataset.activeSection==='home'"), "Home hides the populated timeline");
+  await owner.run("document.querySelector('[data-section=chat]').click()");
+  await until(() => owner.run("document.querySelector('.live-workspace').dataset.activeSection==='chat'"), "Chat is restored");
+  const positions = await owner.run("[window.scrollBeforeSectionSwitch,document.querySelector('.timeline').scrollTop]");
+  assert.ok(Math.abs(positions[0]-positions[1])<=1, "Chat restores the scrolled timeline: " + JSON.stringify(positions));
   await inRow(owner, positionID, "row.querySelector(" + JSON.stringify(triggerSelector) + ").focus({preventScroll:true})");
   await open(owner, positionID);
   await until(async () => {
