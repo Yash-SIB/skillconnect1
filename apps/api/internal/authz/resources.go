@@ -297,8 +297,15 @@ func (a Admin) Read(ctx context.Context, actor, workspace, section, id, cursor s
 			query = `SELECT coalesce(jsonb_agg(jsonb_build_object('key',key,'category',category,'enabled',enabled) ORDER BY key),'[]'::jsonb) FROM rbac_permissions`
 		case "members":
 			query = `SELECT coalesce(jsonb_agg(row ORDER BY row->>'display_name',row->>'id'),'[]'::jsonb) FROM (
-                SELECT jsonb_build_object('id',u.id,'display_name',u.display_name,'active',NOT m.rbac_suspended AND u.disabled_at IS NULL) row
-                FROM workspace_members m JOIN users u ON u.id=m.user_id WHERE m.workspace_id=$2 AND m.removed_at IS NULL
+                SELECT jsonb_build_object('id',u.id,'display_name',u.display_name,'active',NOT m.rbac_suspended AND u.disabled_at IS NULL) ||
+                    CASE WHEN rbac_can($1,$2,'member.view') THEN jsonb_build_object('organization',jsonb_build_object(
+                        'designation',coalesce(m.designation,''),'office_location',coalesce(m.office_location,''),
+                        'employment_joined_on',coalesce(to_char(m.employment_joined_on,'YYYY-MM-DD'),''),
+                        'manager',CASE WHEN mu.id IS NOT NULL THEN jsonb_build_object('id',mu.id,'display_name',mu.display_name) END))
+                    ELSE '{}'::jsonb END row
+                FROM workspace_members m JOIN users u ON u.id=m.user_id
+                LEFT JOIN workspace_members mw ON mw.workspace_id=m.workspace_id AND mw.user_id=m.manager_id AND mw.removed_at IS NULL
+                LEFT JOIN users mu ON mu.id=mw.user_id WHERE m.workspace_id=$2 AND m.removed_at IS NULL
                 AND strpos(lower(u.display_name),lower($3))>0
                 AND (coalesce($4::jsonb->>'status','')='' OR ($4::jsonb->>'status'='active')=(NOT m.rbac_suspended AND u.disabled_at IS NULL))
                 AND (coalesce($4::jsonb->>'department','')='' OR EXISTS(SELECT 1 FROM rbac_department_members d

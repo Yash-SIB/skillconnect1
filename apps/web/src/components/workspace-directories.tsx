@@ -14,6 +14,7 @@ import SecurityCheckIcon from "@hugeicons/core-free-icons/SecurityCheckIcon";
 import { WorkspaceAction, WorkspaceEmpty, WorkspaceLoading } from "./workspace-view-ui";
 import type { ApiConversation } from "@/lib/api/models";
 import { ApiError } from "@/lib/api/client";
+import type { DirectoryFilters } from "@/lib/api/organization";
 import type { createApiWorkspace } from "@/lib/workspace/api-adapter";
 import type { Conversation, Person } from "@/lib/workspace/models";
 import { Avatar } from "./ui";
@@ -60,29 +61,32 @@ export function WorkspaceDirectories(props: DirectoryProps) {
 }
 
 function PeopleDirectory({ adapter, canMessage, revision, openProfile, openDM, conversations, choose, onError }: DirectoryProps) {
-  const [query, setQuery] = useState("");
-  const [availability, setAvailability] = useState("all");
-  const [department, setDepartment] = useState("");
+  const [filters, setFilters] = useState<DirectoryFilters>({ q: "", availability: "", department_id: "", office_location: "", offset: 0 });
   const [retry, setRetry] = useState(0);
-  const [result, setResult] = useState<{ query: string; revision: number; retry: number; people?: Person[]; error?: unknown }>();
+  const [result, setResult] = useState<{ filters: DirectoryFilters; revision: number; retry: number; page?: Awaited<ReturnType<Adapter["employeeDirectory"]>>; error?: unknown }>();
   const [busy, setBusy] = useState("");
   const [problem, setProblem] = useState<unknown>();
   useEffect(() => {
     const request = new AbortController();
     const timer = setTimeout(() => {
-      adapter.employees(query, request.signal).then(people => {
-        if (!request.signal.aborted) setResult({ query, revision, retry, people });
+      adapter.employeeDirectory(filters, request.signal).then(page => {
+        if (!request.signal.aborted) setResult({ filters, revision, retry, page });
       }, error => {
-        if (!request.signal.aborted) { setResult({ query, revision, retry, error }); onError(error); }
+        if (!request.signal.aborted) { setResult({ filters, revision, retry, error }); onError(error); }
       });
     }, 180);
     return () => { clearTimeout(timer); request.abort(); };
-  }, [adapter, query, onError, revision, retry]);
-  const current = result?.query === query && result.revision === revision && result.retry === retry ? result : undefined;
-  const departments = [...new Set(current?.people?.flatMap(person => person.departments ?? []))].sort();
-  const people = current?.people?.filter(person => (availability === "all" || person.availability === availability) &&
-    (!department || person.departments?.includes(department)));
+  }, [adapter, filters, onError, revision, retry]);
+  const current = result?.filters === filters && result.revision === revision && result.retry === retry ? result : undefined;
+  const options = result?.revision === revision ? result.page : undefined;
+  const departments = options?.departments ?? [];
+  const locations = options?.locations ?? [];
+  const people = current?.page?.people;
   const existing = new Map(conversations.flatMap(channel => channel.person ? [[channel.person.id, channel.id] as const] : []));
+
+  function filter(change: Partial<DirectoryFilters>) {
+    setFilters(previous => ({ ...previous, offset: 0, ...change }));
+  }
 
   async function message(person: Person) {
     if (busy) return;
@@ -95,13 +99,18 @@ function PeopleDirectory({ adapter, canMessage, revision, openProfile, openDM, c
   }
 
   return <>
-    <div className="library-tools directory-tools">
-      <LibrarySearch label="Search people" value={query} change={value => { setQuery(value); setDepartment(""); }} />
-      <label className="library-filter">Availability<select value={availability} onChange={event => setAvailability(event.target.value)}>
-        <option value="all">All</option><option value="active">Active</option><option value="away">Away</option>
+    <div className="library-tools directory-tools people-directory-tools">
+      <LibrarySearch label="Search people" value={filters.q} change={q => filter({ q })} />
+      <label className="library-filter">Availability<select value={filters.availability} onChange={event => filter({ availability: event.target.value })}>
+        <option value="">All</option><option value="active">Active</option><option value="away">Away</option>
       </select></label>
-      <label className="library-filter">Department<select value={department} disabled={!departments.length && !department} onChange={event => setDepartment(event.target.value)}>
-        <option value="">{departments.length ? "All departments" : "No departments available"}</option>{departments.map(name => <option key={name}>{name}</option>)}
+      <label className="library-filter">Department<select value={filters.department_id} disabled={!departments.length && !filters.department_id} onChange={event => filter({ department_id: event.target.value })}>
+        <option value="">{departments.length ? "All departments" : "No departments available"}</option>{departments.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+        {filters.department_id && !departments.some(item => item.id === filters.department_id) && <option value={filters.department_id}>Selected department unavailable</option>}
+      </select></label>
+      <label className="library-filter">Location<select value={filters.office_location} disabled={!locations.length && !filters.office_location} onChange={event => filter({ office_location: event.target.value })}>
+        <option value="">{locations.length ? "All locations" : "No locations available"}</option>{locations.map(location => <option key={location}>{location}</option>)}
+        {filters.office_location && !locations.includes(filters.office_location) && <option value={filters.office_location}>Selected location unavailable</option>}
       </select></label>
     </div>
     {problem !== undefined && <WorkspaceStatus error={problem} />}
@@ -112,15 +121,21 @@ function PeopleDirectory({ adapter, canMessage, revision, openProfile, openDM, c
       : <ul className="workspace-item-list directory-card-list">{people.map(person => <li key={person.id}>
         <div className="directory-person"><Avatar person={person} /><div>
           <h2>{person.name}</h2>
+          {person.organization.designation && <p>{person.organization.designation}</p>}
           <div className="workspace-item-meta"><span className="library-tag directory-availability" data-availability={person.availability}>
             {person.availability === "active" ? "Active" : person.availability === "away" ? "Away" : "Availability unavailable"}
-          </span>{Boolean(person.departments?.length) && <span>{person.departments?.join(", ")}</span>}</div>
+          </span>{Boolean(person.departments?.length) && <span>{person.departments?.join(", ")}</span>}{person.organization.office_location && <span>{person.organization.office_location}</span>}</div>
+          {person.organization.manager && <p className="workspace-item-meta">Reports to {person.organization.manager.display_name}</p>}
         </div></div>
         <div className="workspace-item-actions">
           <WorkspaceAction icon={UserCircle02Icon} onClick={event => openProfile(person.id, event.currentTarget)}>View profile</WorkspaceAction>
           {(canMessage || existing.has(person.id)) && <WorkspaceAction icon={Chatting01Icon} tone="primary" disabled={Boolean(busy)} onClick={() => void message(person)}>Message</WorkspaceAction>}
         </div>
       </li>)}</ul>}
+    {current?.page && (filters.offset > 0 || current.page.nextOffset !== null) && <nav className="section-subnav" aria-label="Employee directory pages">
+      <button type="button" className="workspace-action" disabled={filters.offset === 0} onClick={() => filter({ offset: Math.max(0, filters.offset - 40) })}>Previous</button>
+      <button type="button" className="workspace-action" disabled={current.page.nextOffset === null} onClick={() => filter({ offset: current.page?.nextOffset ?? filters.offset })}>Next</button>
+    </nav>}
   </>;
 }
 

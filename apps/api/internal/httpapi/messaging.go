@@ -8,6 +8,7 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"strconv"
 	"unicode/utf8"
 
 	"skillconnect/api/internal/auth"
@@ -40,6 +41,28 @@ func (h messagingHandler) register(mux *http.ServeMux, verifier auth.Verifier) {
 }
 
 func (h messagingHandler) listEmployees(w http.ResponseWriter, r *http.Request, employee string) {
+	query := r.URL.Query()
+	if query.Get("view") == "organization" {
+		offset := 0
+		if query.Has("offset") {
+			var err error
+			offset, err = strconv.Atoi(query.Get("offset"))
+			if err != nil {
+				handleError(w, service.InputError("Invalid employee directory offset"))
+				return
+			}
+		}
+		result, err := h.service.EmployeeDirectory(r.Context(), employee, query.Get("workspace_id"), service.DirectoryQuery{
+			Search: query.Get("q"), DepartmentID: query.Get("department_id"), OfficeLocation: query.Get("office_location"),
+			Availability: query.Get("availability"), Offset: offset,
+		})
+		if err != nil {
+			handleError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
+		return
+	}
 	result, err := h.service.ListEmployees(r.Context(), employee, r.URL.Query().Get("workspace_id"), r.URL.Query().Get("q"))
 	if err != nil {
 		handleError(w, err)

@@ -91,6 +91,7 @@ type MessagePage struct {
 
 type MessagingStore interface {
 	ListEmployees(ctx context.Context, employeeID, workspaceID, term string) ([]Member, error)
+	ListEmployeeDirectory(ctx context.Context, employeeID, workspaceID string, filters DirectoryQuery) (DirectoryPage, error)
 	ListConversations(ctx context.Context, employeeID, workspaceID string) ([]Conversation, error)
 	CreateConversation(ctx context.Context, employeeID string, input ConversationInput) (Conversation, bool, error)
 	ListMembers(ctx context.Context, employeeID, conversationID string) ([]Member, error)
@@ -136,6 +137,16 @@ func (s Messaging) ListEmployees(ctx context.Context, employee, workspace, term 
 		return nil, InputError("search must contain at most 100 characters")
 	}
 	return s.Store.ListEmployees(ctx, employee, strings.ToLower(workspace), term)
+}
+
+func (s Messaging) EmployeeDirectory(ctx context.Context, employee, workspace string, filters DirectoryQuery) (DirectoryPage, error) {
+	if !idPattern.MatchString(workspace) {
+		return DirectoryPage{}, InputError("workspace_id must be a UUID")
+	}
+	if err := filters.Validate(); err != nil {
+		return DirectoryPage{}, err
+	}
+	return s.Store.ListEmployeeDirectory(ctx, employee, strings.ToLower(workspace), filters)
 }
 
 func (s Messaging) CreateConversation(ctx context.Context, employeeID string, input ConversationInput) (Conversation, bool, error) {

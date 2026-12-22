@@ -12,6 +12,7 @@ import Settings02Icon from "@hugeicons/core-free-icons/Settings02Icon";
 import UserCircle02Icon from "@hugeicons/core-free-icons/UserCircle02Icon";
 import type { EmployeeProfile, ProfileClient, ProfileRole, ProfileUpdate } from "@/lib/api/profile";
 import { formatProfileTime } from "@/lib/workspace/profile-time";
+import { organizationFields } from "@/lib/api/organization";
 import { EmployeeContactSettings } from "./employee-contact-settings";
 import { ProfileClose, ProfileDetails, ProfileSkeleton } from "./employee-profile-panel";
 import { NotificationSettings, type NotificationControlsProps } from "./profile-notifications";
@@ -53,10 +54,11 @@ export function EmployeeAccountSettings({ profile, startContact, api, accessRevi
         {!profile ? <ProfileSkeleton /> : <>
           {section === "Overview" && <section className="employee-settings-card">
             <h2>Overview</h2>
+            <p className="employee-help">Organization information and account identity are read-only.</p>
             <ProfileDetails fields={[
               ["Employee name", profile.display_name], ["Internal employee identifier", profile.id], ["Account type", "Workspace employee"],
               ["Account status", "Active"], ["Workspace joined", formatProfileTime(profile.workspace_joined_at, profile.timezone, "date")],
-              ["Departments", profile.departments.join(", ")], ["Designation", ""], ["Reporting manager", ""],
+              ["Departments", profile.departments.join(", ")], ...organizationFields(profile.organization),
             ]} />
           </section>}
           {/* Keep the contact form mounted across settings sections so drafts and local previews survive navigation. */}

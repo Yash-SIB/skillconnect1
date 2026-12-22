@@ -62,7 +62,11 @@ func (p Profiles) Register(router *http.ServeMux, verifier auth.Verifier) {
 		if !authz.ValidID(id) {
 			return nil, service.InputError("Employee ID must be a UUID")
 		}
-		return p.Store.DirectoryProfile(r.Context(), actor, workspace, id)
+		profile, err := p.Store.DirectoryProfile(r.Context(), actor, workspace, id)
+		if r.URL.Query().Get("view") == "organization" {
+			return profile, err
+		}
+		return profile.PublicProfile, err
 	})
 	register("PUT /api/v1/me/availability", func(w http.ResponseWriter, r *http.Request, actor, workspace string) (any, error) {
 		var input struct {

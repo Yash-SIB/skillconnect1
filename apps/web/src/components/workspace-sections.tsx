@@ -28,6 +28,8 @@ export function WorkspaceHome({ profile, profileError, retryProfile, conversatio
       <section className="section-greeting">
         <h2>{profile ? `Welcome, ${profile.display_name}` : "Welcome to SkillConnect"}</h2>
         <p>Skillinabox team workspace</p>
+        {profile && (profile.organization.designation || profile.departments.length > 0) &&
+          <p>{[profile.organization.designation, profile.departments.join(", ")].filter(Boolean).join(" · ")}</p>}
         {!profile && (profileError ? <p role="alert">{profileError} <button className="workspace-action" onClick={retryProfile}>Retry</button></p>
           : <p role="status">Loading your profile…</p>)}
       </section>
@@ -65,6 +67,8 @@ export function WorkspaceMe({ profile, error, retry, busy, paused, profileOpen, 
     <div className="workspace-page-scroll"><div className="workspace-page-content section-content">
       <section className="section-card"><h2>{profile?.display_name ?? "Your account"}</h2>
         {profile ? <><p>{profile.availability === "active" ? "Active" : "Away"}{profile.status && ` · ${profile.status}`}</p>
+          {(profile.organization.designation || profile.departments.length > 0 || profile.organization.office_location) &&
+            <p>{[profile.organization.designation, profile.departments.join(", "), profile.organization.office_location].filter(Boolean).join(" · ")}</p>}
           {error && <p role="alert">{error}</p>}
           <div className="section-actions"><button className="workspace-action" onClick={event => profileOpen(event.currentTarget)}>View my profile</button>
             <button className="workspace-action" disabled={busy} onClick={toggleAvailability}>Set yourself as {profile.availability === "active" ? "away" : "active"}</button>

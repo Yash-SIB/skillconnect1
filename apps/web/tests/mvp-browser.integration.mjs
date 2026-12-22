@@ -11,6 +11,7 @@ import { verifyEmployeeProfile } from "./employee-profile.integration.mjs";
 import { verifySidebarDirectories } from "./sidebar-directories.integration.mjs";
 import { verifyRichComposer } from "./rich-composer.integration.mjs";
 import { verifyNotificationInbox } from "./notification-inbox.integration.mjs";
+import { verifyOrganization } from "./organization.integration.mjs";
 
 const origin = process.env.MVP_TEST_ORIGIN ?? "http://127.0.0.1:8080";
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
@@ -28,8 +29,10 @@ const adminOnly = process.env.MVP_TEST_ADMIN_UI === "true";
 const profileOnly = process.env.MVP_TEST_EMPLOYEE_PROFILE === "true";
 const sidebarOnly = process.env.MVP_TEST_SIDEBAR_DIRECTORIES === "true";
 const messageActionsOnly = process.env.MVP_TEST_MESSAGE_ACTIONS === "true";
-assert.equal(db.pathname, adminOnly || messageActionsOnly || profileOnly || sidebarOnly ? "/skillconnect_rbac_test" : "/skillconnect_mvp");
-if (adminOnly || messageActionsOnly || profileOnly || sidebarOnly) assert.ok(process.env.MVP_TEST_ORIGIN && new URL(origin).port !== "8080", "use a separate test gateway port");
+const organizationOnly = process.env.MVP_TEST_ORGANIZATION === "true";
+const messagingOnly = process.env.MVP_TEST_MESSAGING_ONLY === "true";
+assert.equal(db.pathname, adminOnly || messageActionsOnly || profileOnly || sidebarOnly || organizationOnly || messagingOnly ? "/skillconnect_rbac_test" : "/skillconnect_mvp");
+if (adminOnly || messageActionsOnly || profileOnly || sidebarOnly || organizationOnly || messagingOnly) assert.ok(process.env.MVP_TEST_ORIGIN && new URL(origin).port !== "8080", "use a separate test gateway port");
 
 const children = [];
 async function until(check, label) {
@@ -503,6 +506,17 @@ function membership(value) {
 
 let a, b, c, secondSession;
 async function runScenarios() {
+  if (organizationOnly) {
+    assert.ok(thirdKey, "configure the third fixture employee");
+    a = await browser(binary);
+    b = await browser(edgeBinary ?? binary);
+    c = await browser(process.env.MVP_TEST_BRAVE ?? binary);
+    await login(a, "employee-a", keys[0]);
+    await login(b, "employee-b", keys[1]);
+    await login(c, "employee-c", thirdKey, true, false);
+    await verifyOrganization(a,b,c,until,fillEditor,selectSection,takeScreenshot);
+    return;
+  }
   if (messageActionsOnly || profileOnly || sidebarOnly) {
     assert.ok(thirdKey, "configure the third fixture employee");
     a = await browser(binary);
@@ -626,6 +640,7 @@ async function runScenarios() {
 
   await verifyNotificationInbox({ owner: a, peer: b, channel, employee: employeeB, until, screenshot: takeScreenshot });
   await takeScreenshot(a, "workspace-channel.png");
+  if (messagingOnly) return;
 
   if (edgeBinary) {
     const dm = "f0000000-0000-4000-8000-000000000005";

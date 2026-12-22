@@ -4,6 +4,8 @@ import { assignmentScopes, type AssignmentScope } from "@/lib/workspace/administ
 import type { Conversation } from "@/lib/workspace/models";
 import { RoleBadge, type AdminMutation } from "./admin-role-editor";
 import { AdminPerson, AdminStatus } from "./admin-directory";
+import { organizationFields } from "@/lib/api/organization";
+import { ProfileDetails } from "./employee-profile-panel";
 
 export function EmployeeRoles({ api, employee, roles, departments, conversations, capabilities, revision, mutate, onError, close }: {
   api: ReturnType<typeof createAdministration>;
@@ -85,6 +87,10 @@ export function EmployeeRoles({ api, employee, roles, departments, conversations
   return <section className="admin-card admin-employee-details" aria-label={employee.display_name + " role details"}>
     <div className="admin-section-title"><div><h2><AdminPerson employee={employee} /></h2><AdminStatus active={employee.active} /></div>
       <button type="button" className="secondary-button" onClick={close}>Close details</button></div>
+    {employee.organization && capabilities.includes("member.view") && <section className="admin-flow" aria-label="Read-only organization information">
+      <h4>Organization information</h4><p className="admin-muted">Read-only. Organization-field editing is pending approval.</p>
+      <ProfileDetails fields={organizationFields(employee.organization)} />
+    </section>}
     {canRead && <>
       <h4>Assigned roles</h4>
       {assignments === undefined ? <p role="status">Loading assigned roles…</p> : assignments.length === 0 ? <p>No roles assigned.</p> :

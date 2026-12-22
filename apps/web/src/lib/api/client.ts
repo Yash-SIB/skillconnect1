@@ -2,6 +2,7 @@ import type {
   ApiConversation, ApiErrorResponse, ApiMember, ApiMessage, ApiMessagePage,
   ConversationRequest, HistoryQuery, SendMessageRequest, ApiMeeting, ChannelAction, ChannelSettings, MeetingKind, MeetingSnapshot,
 } from "./models.ts";
+import { isDirectoryOrganization, type DirectoryEmployee, type DirectoryFilters, type DirectoryPage, type DepartmentOption } from "./organization.ts";
 
 export class ApiError extends Error {
   readonly kind: "http" | "network" | "invalid_response" | "invalid_request";
@@ -116,6 +117,15 @@ export function createMessagingClient(fetcher: typeof fetch = fetch) {
       const response = await request("/api/v1/employees?" + search, (value): value is { employees: ApiMember[] } =>
         record(value) && arrayOf(value.employees, member), signal);
       return response.employees;
+    },
+    employeeDirectory(workspaceId: string, filters: DirectoryFilters, signal?: AbortSignal) {
+      const search = new URLSearchParams({ workspace_id: workspaceId, view: "organization", department_id: filters.department_id,
+        office_location: filters.office_location, availability: filters.availability, offset: String(filters.offset), q: filters.q });
+      return request("/api/v1/employees?" + search, (value): value is DirectoryPage => record(value) &&
+        arrayOf(value.employees, (item): item is DirectoryEmployee => record(item) && member(item) && isDirectoryOrganization((item as Record<string, unknown>).organization)) &&
+        arrayOf(value.departments, (item): item is DepartmentOption => record(item) && typeof item.id === "string" && typeof item.name === "string") &&
+        arrayOf(value.locations, (item): item is string => typeof item === "string") &&
+        (value.next_offset === null || (Number.isSafeInteger(value.next_offset) && Number(value.next_offset) > filters.offset)), signal);
     },
     async listConversations(workspaceId: string, signal?: AbortSignal) {
       const search = new URLSearchParams({ workspace_id: workspaceId });

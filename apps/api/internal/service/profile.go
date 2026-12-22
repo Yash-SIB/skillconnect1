@@ -27,6 +27,7 @@ type EmployeeProfile struct {
 	Timezone          string               `json:"timezone"`
 	Departments       []string             `json:"departments"`
 	WorkspaceJoinedAt time.Time            `json:"workspace_joined_at"`
+	Organization      EmployeeOrganization `json:"organization"`
 	Notifications     ProfileNotifications `json:"notifications"`
 }
 

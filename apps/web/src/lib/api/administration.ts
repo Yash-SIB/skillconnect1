@@ -1,7 +1,8 @@
 import { createMessagingClient } from "./client";
+import { isEmployeeOrganization, type EmployeeOrganization } from "./organization";
 
 export type AdminRole = { id: string; revision:string; name: string; description: string; color: string; rank: number; assigned_members:number; system: boolean; permissions: string[]; can_assign?: boolean };
-export type AdminMember = { id: string; display_name: string; active: boolean };
+export type AdminMember = { id: string; display_name: string; active: boolean; organization?: EmployeeOrganization };
 export type Department = { id: string; name: string; description: string; can_create_channels: boolean; can_read_audit: boolean };
 export type Assignment = { id: string; role_id: string; name: string; color: string; department_id: string | null; channel_id: string | null };
 export type Override = { role_id: string; permission: string; allowed: boolean };
@@ -17,7 +18,8 @@ const isRole = (value: unknown): value is AdminRole => isRecord(value) && string
   (value.can_assign === undefined || typeof value.can_assign === "boolean");
 const isDepartment = (value: unknown): value is Department => isRecord(value) && stringFields(value, ["id", "name", "description"]) &&
   typeof value.can_create_channels === "boolean" && typeof value.can_read_audit === "boolean";
-const isMember = (value: unknown): value is AdminMember => isRecord(value) && stringFields(value, ["id", "display_name"]) && typeof value.active === "boolean";
+const isMember = (value: unknown): value is AdminMember => isRecord(value) && stringFields(value, ["id", "display_name"]) && typeof value.active === "boolean" &&
+  (value.organization === undefined || isEmployeeOrganization(value.organization));
 const isPermission = (value: unknown): value is Permission => isRecord(value) && stringFields(value, ["key", "category"]) && typeof value.enabled === "boolean";
 const isAssignment = (value: unknown): value is Assignment => isRecord(value) && stringFields(value, ["id", "role_id", "name", "color"]) &&
   [value.department_id, value.channel_id].every(id => id === null || typeof id === "string");

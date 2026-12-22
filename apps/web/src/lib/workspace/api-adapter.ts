@@ -3,6 +3,7 @@ import { createMessageActions } from "../api/message-actions.ts";
 import { createMessagingClient } from "../api/client.ts";
 import type { ApiConversation, ApiMember, ApiMessage, ChannelVisibility, HistoryQuery, SendMessageRequest } from "../api/models.ts";
 import type { Conversation, Message, Person } from "./models.ts";
+import type { DirectoryFilters } from "../api/organization.ts";
 
 type CreateConversation = { kind: "channel"; name: string; visibility: ChannelVisibility; description?: string; department_id?: string } | { kind: "dm"; peer_id: string };
 
@@ -47,6 +48,11 @@ export function createApiWorkspace(workspaceId: string, client = createMessaging
     actions: createMessageActions(workspaceId, client),
     async employees(term: string, signal?: AbortSignal) {
       return (await client.employees(workspaceId, term, signal)).map(displayMember);
+    },
+    async employeeDirectory(filters: DirectoryFilters, signal?: AbortSignal) {
+      const page = await client.employeeDirectory(workspaceId, filters, signal);
+      return { people: page.employees.map(item => ({ ...displayMember(item), organization: item.organization })),
+        departments: page.departments, locations: page.locations, nextOffset: page.next_offset };
     },
     conversations: (signal?: AbortSignal) => client.listConversations(workspaceId, signal),
     createConversation: (input: CreateConversation, signal?: AbortSignal) => client.createConversation({ ...input, workspace_id: workspaceId }, signal),

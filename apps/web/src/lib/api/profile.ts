@@ -1,11 +1,14 @@
 import { createMessagingClient } from "./client.ts";
+import { isDirectoryOrganization, isEmployeeOrganization, type DirectoryOrganization, type EmployeeOrganization } from "./organization.ts";
 
 export type Availability = "active" | "away";
 export type PublicProfile = { id: string; display_name: string; availability: Availability; status: string };
+export type DirectoryProfile = PublicProfile & { departments: string[]; organization: DirectoryOrganization };
 export type NotificationPause = { paused_until: string | null };
 export type EmployeeProfile = PublicProfile & {
   email: string; phone: string; biography: string; timezone: string; departments: string[];
   workspace_joined_at: string; notifications: NotificationPause;
+  organization: EmployeeOrganization;
 };
 export type ProfileUpdate = Partial<Pick<EmployeeProfile, "display_name" | "status" | "phone" | "biography" | "timezone">>;
 export type ProfileRole = { assignment_id: string; name: string; scope: "workspace" | "department" | "channel"; scope_name: string };
@@ -25,7 +28,11 @@ function notifications(value: unknown): value is NotificationPause {
 function employeeProfile(value: unknown): value is EmployeeProfile {
   return record(value) && strings(value, ["email", "phone", "biography", "timezone"]) &&
     timestamp(value.workspace_joined_at) && notifications(value.notifications) &&
-    Array.isArray(value.departments) && value.departments.every(department => typeof department === "string") && publicProfile(value);
+    Array.isArray(value.departments) && value.departments.every(department => typeof department === "string") && isEmployeeOrganization(value.organization) && publicProfile(value);
+}
+
+export function isDirectoryProfile(value: unknown): value is DirectoryProfile {
+  return record(value) && isDirectoryOrganization(value.organization) && Array.isArray(value.departments) && value.departments.every(department => typeof department === "string") && publicProfile(value);
 }
 
 function roles(value: unknown): value is ProfileRole[] {
@@ -41,7 +48,7 @@ export function createProfileClient(workspace: string, fetcher?: typeof fetch) {
     own: (signal?: AbortSignal) => request(path("me/profile"), employeeProfile, signal),
     update: (input: ProfileUpdate) => request(path("me/profile"), employeeProfile, undefined, input, "PATCH"),
     directoryMember: (id: string, signal: AbortSignal) =>
-      request(path("employees/" + encodeURIComponent(id) + "/profile"), publicProfile, signal),
+      request(path("employees/" + encodeURIComponent(id) + "/profile", { view: "organization" }), isDirectoryProfile, signal),
     member: (id: string, conversation: string, signal: AbortSignal) =>
       request(path("members/" + encodeURIComponent(id) + "/profile", { conversation_id: conversation }), publicProfile, signal),
     availability: (availability: Availability) => request(path("me/availability"), employeeProfile, undefined, { availability }, "PUT"),

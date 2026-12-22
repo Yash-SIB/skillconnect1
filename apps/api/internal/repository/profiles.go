@@ -29,16 +29,24 @@ func (r Messaging) profileTransaction(ctx context.Context, actor, workspace stri
 
 func ownProfile(ctx context.Context, tx pgx.Tx, actor, workspace string) (service.EmployeeProfile, error) {
 	var p service.EmployeeProfile
+	var manager service.EmployeeReference
 	err := tx.QueryRow(ctx, `SELECT u.id::text,u.display_name,coalesce(p.availability,'active'),coalesce(p.custom_status,''),
 		u.email,coalesce(p.phone,''),coalesce(p.biography,''),coalesce(p.timezone,$3),
 		ARRAY(SELECT d.name FROM rbac_department_members dm JOIN rbac_departments d
 		  ON d.workspace_id=dm.workspace_id AND d.id=dm.department_id
 		  WHERE dm.workspace_id=$2 AND dm.user_id=$1 AND dm.removed_at IS NULL ORDER BY d.name),
-		w.joined_at, CASE WHEN p.notifications_paused_until > now() THEN p.notifications_paused_until END
+		w.joined_at, CASE WHEN p.notifications_paused_until > now() THEN p.notifications_paused_until END,
+		coalesce(w.designation,''),coalesce(w.office_location,''),coalesce(to_char(w.employment_joined_on,'YYYY-MM-DD'),''),
+		coalesce(mu.id::text,''),coalesce(mu.display_name,'')
 		FROM users u JOIN workspace_members w ON w.user_id=u.id AND w.workspace_id=$2
-		LEFT JOIN employee_profiles p ON p.user_id=u.id WHERE u.id=$1`, actor, workspace, service.DefaultProfileTimezone).
+		LEFT JOIN employee_profiles p ON p.user_id=u.id
+		LEFT JOIN users mu ON mu.id=w.manager_id AND rbac_can(mu.id,w.workspace_id,'workspace.view') WHERE u.id=$1`, actor, workspace, service.DefaultProfileTimezone).
 		Scan(&p.ID, &p.DisplayName, &p.Availability, &p.Status, &p.Email, &p.Phone, &p.Biography, &p.Timezone,
-			&p.Departments, &p.WorkspaceJoinedAt, &p.Notifications.PausedUntil)
+			&p.Departments, &p.WorkspaceJoinedAt, &p.Notifications.PausedUntil, &p.Organization.Designation, &p.Organization.OfficeLocation,
+			&p.Organization.EmploymentJoinedOn, &manager.ID, &manager.DisplayName)
+	if manager.ID != "" {
+		p.Organization.Manager = &manager
+	}
 	return p, err
 }
 
@@ -65,16 +73,23 @@ func (r Messaging) PublicProfile(ctx context.Context, actor, workspace, target, 
 	return
 }
 
-// DirectoryProfile shares only the identity and availability already visible in employee discovery.
-func (r Messaging) DirectoryProfile(ctx context.Context, actor, workspace, target string) (p service.PublicProfile, err error) {
+// DirectoryProfile shares the same coworker-visible organization projection as employee discovery.
+func (r Messaging) DirectoryProfile(ctx context.Context, actor, workspace, target string) (p service.DirectoryProfile, err error) {
 	err = r.profileTransaction(ctx, actor, workspace, false, func(tx pgx.Tx) error {
 		if err := authz.Require(ctx, tx, actor, "dm.discover_members", authz.Scope{Workspace: workspace}); err != nil {
 			return err
 		}
-		e := tx.QueryRow(ctx, `SELECT u.id::text,u.display_name,coalesce(p.availability,'active')
+		var manager service.EmployeeReference
+		e := tx.QueryRow(ctx, `SELECT u.id::text,u.display_name,coalesce(p.availability,'active'),`+directoryDepartments+`,
+			coalesce(w.designation,''),coalesce(w.office_location,''),coalesce(mu.id::text,''),coalesce(mu.display_name,'')
 			FROM workspace_members w JOIN users u ON w.user_id=u.id LEFT JOIN employee_profiles p ON p.user_id=u.id
-			WHERE w.workspace_id=$1 AND w.user_id=$2 AND rbac_can($2,$1,'dm.read')`,
-			workspace, target).Scan(&p.ID, &p.DisplayName, &p.Availability)
+			LEFT JOIN users mu ON mu.id=w.manager_id AND rbac_can(mu.id,w.workspace_id,'dm.read')
+			WHERE w.workspace_id=$1 AND w.user_id=$3 AND rbac_can($3,$1,'dm.read')`,
+			workspace, actor, target).Scan(&p.ID, &p.DisplayName, &p.Availability, &p.Departments, &p.Organization.Designation,
+			&p.Organization.OfficeLocation, &manager.ID, &manager.DisplayName)
+		if manager.ID != "" {
+			p.Organization.Manager = &manager
+		}
 		if errors.Is(e, pgx.ErrNoRows) {
 			return service.ErrNotFound
 		}

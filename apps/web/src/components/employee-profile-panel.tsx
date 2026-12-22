@@ -8,7 +8,9 @@ import Note01Icon from "@hugeicons/core-free-icons/Note01Icon";
 import PencilEdit02Icon from "@hugeicons/core-free-icons/PencilEdit02Icon";
 import UserCircle02Icon from "@hugeicons/core-free-icons/UserCircle02Icon";
 import { EmployeeProfileResize } from "./employee-profile-resize";
-import type { EmployeeProfile, ProfileClient, ProfileUpdate, PublicProfile } from "@/lib/api/profile";
+import type { DirectoryProfile, EmployeeProfile, ProfileClient, ProfileUpdate, PublicProfile } from "@/lib/api/profile";
+import { isDirectoryProfile } from "@/lib/api/profile";
+import { organizationFields } from "@/lib/api/organization";
 import { displayMember } from "@/lib/workspace/api-adapter";
 import { formatProfileTime } from "@/lib/workspace/profile-time";
 import { Avatar } from "./ui";
@@ -38,7 +40,7 @@ export function EmployeeProfilePanel({ own, target, api, revision, now, close, e
   const panelId = useId();
   const [attempt, setAttempt] = useState(0);
   const requestKey = target ? target.id + "/" + target.conversation + "/" + revision + "/" + attempt : "";
-  const [{ key, value, error }, setPublic] = useState<{ key?: string; value?: PublicProfile; error?: unknown }>({});
+  const [{ key, value, error }, setPublic] = useState<{ key?: string; value?: PublicProfile | DirectoryProfile; error?: unknown }>({});
   useEffect(() => { heading.current?.focus(); }, []);
   useEffect(() => {
     if (!target) return;
@@ -53,6 +55,8 @@ export function EmployeeProfilePanel({ own, target, api, revision, now, close, e
   }, [api, onError, requestKey, target]);
 
   const profile = target ? (key === requestKey ? value : undefined) : own;
+  const directory = target && !target.conversation && isDirectoryProfile(profile) ? profile : undefined;
+  const organization = target ? directory?.organization : own?.organization;
   return <aside id={panelId} className="employee-profile-panel" aria-labelledby={title} onKeyDown={event => {
     if (event.key === "Escape" && !event.nativeEvent.isComposing) { event.stopPropagation(); close(); }
   }}>
@@ -66,7 +70,7 @@ export function EmployeeProfilePanel({ own, target, api, revision, now, close, e
         <div className="employee-portrait"><Avatar person={displayMember(profile)} /></div>
         <div className="employee-identity-copy">
           <h3>{profile.display_name}</h3>
-          {!target && <p className="employee-designation">Designation not provided</p>}
+          {(!target || organization?.designation) && <p className="employee-designation">{organization?.designation || "Designation not provided"}</p>}
         </div>
         <p className="employee-availability" data-availability={profile.availability}>{profile.availability === "active" ? "Active" : "Away"}</p>
         {profile.status && <p className="employee-status-text">{profile.status}</p>}
@@ -74,13 +78,17 @@ export function EmployeeProfilePanel({ own, target, api, revision, now, close, e
         {!target && <button type="button" className="secondary-button employee-edit-profile" onClick={edit}><HugeiconsIcon icon={PencilEdit02Icon} size={16} aria-hidden />Edit profile</button>}
       </div>
       {!target && own && <>
-        <section><h3><HugeiconsIcon icon={Briefcase01Icon} size={18} aria-hidden />Work information</h3><ProfileDetails fields={[
+        <section><h3><HugeiconsIcon icon={Briefcase01Icon} size={18} aria-hidden />Work information</h3><p className="employee-help">Organization information is read-only.</p><ProfileDetails fields={[
           ["Internal employee identifier", own.id], ["Departments", own.departments.join(", ")],
-          ["Workspace joined", formatProfileTime(own.workspace_joined_at, own.timezone, "date")], ["Reporting manager", ""],
+          ["Workspace joined", formatProfileTime(own.workspace_joined_at, own.timezone, "date")], ...organizationFields(own.organization),
         ]} /></section>
         <section><h3><HugeiconsIcon icon={Mail01Icon} size={18} aria-hidden />Contact information</h3><ProfileDetails fields={[["Work email", own.email], ["Phone", own.phone]]} /></section>
         <section><h3><HugeiconsIcon icon={Note01Icon} size={18} aria-hidden />About me</h3><p className="employee-about">{own.biography || "Not provided"}</p></section>
       </>}
+      {directory && <section>
+        <h3><HugeiconsIcon icon={Briefcase01Icon} size={18} aria-hidden />Work information</h3>
+        <ProfileDetails fields={[["Departments", directory.departments.join(", ")], ...organizationFields(directory.organization)]} />
+      </section>}
     </div> : key === requestKey && error ? <WorkspaceStatus error={error} retry={() => setAttempt(value => value + 1)} /> : <ProfileSkeleton />}
   </aside>;
 }

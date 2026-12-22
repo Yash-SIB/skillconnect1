@@ -1,0 +1,74 @@
+import assert from "node:assert/strict";
+import { openAdministration } from "./admin-ui.integration.mjs";
+
+export async function verifyOrganization(owner, peer, intern, until, fillEditor, selectSection, screenshot) {
+  const workspace = "f0000000-0000-4000-8000-000000000001";
+  const employee = "f0000000-0000-4000-8000-000000000003";
+  const scope = "?workspace_id=" + workspace;
+  const clickText = (browser, selector, text) => browser.run(`(() => {const button=[...document.querySelectorAll(${JSON.stringify(selector)})].find(button=>button.textContent.trim()===${JSON.stringify(text)});if(!button||!button.getClientRects().length)return false;button.click();return true})()`);
+  const selectFilter = (browser, label, text) => browser.run(`(() => {const field=[...document.querySelectorAll('.people-directory-tools select')].find(item=>item.parentElement.firstChild.textContent.trim()===${JSON.stringify(label)});const option=[...field.options].find(item=>item.textContent===${JSON.stringify(text)});if(!option)return false;field.value=option.value;field.dispatchEvent(new Event('change',{bubbles:true}));return true})()`);
+
+  await selectSection(owner,"home");
+  await until(()=>owner.run("document.querySelector('.section-greeting')?.innerText.includes('Foundation Lead') && document.querySelector('.section-greeting').innerText.includes('Synthetic Engineering')"),"Home shows persisted organization context");
+  await screenshot(owner,"organization-home.png",{width:1440,height:960,mobile:false});
+  await selectSection(owner,"people");
+  await until(()=>owner.run("document.querySelectorAll('.directory-person').length===40"),"organization People directory first page loads");
+  const peopleNames = () => owner.run("Array.from(document.querySelectorAll('.directory-person h2'),heading=>heading.textContent)");
+  const firstPage = await peopleNames();
+  await until(()=>clickText(owner,"[aria-label=\"Employee directory pages\"] button","Next"),"next page reachable");
+  await until(()=>owner.run("document.querySelectorAll('.directory-person').length===4"),"remaining employees on second page");
+  const secondPage = await peopleNames();
+  assert.equal(new Set([...firstPage,...secondPage]).size,44,"distinct employees across directory pages");
+  await until(()=>clickText(owner,"[aria-label=\"Employee directory pages\"] button","Previous"),"previous page reachable");
+  await until(()=>owner.run("document.querySelectorAll('.directory-person').length===40"),"previous page restores first result set");
+  assert.deepEqual(await peopleNames(),firstPage);
+  await fillEditor(owner,"#directory-view .library-search input","QA Analyst");
+  await until(()=>owner.run("document.querySelectorAll('.directory-person').length===1 && document.querySelector('.directory-person h2')?.textContent==='Employee B'"),"designation search matches a non-name field");
+  await owner.run("document.querySelector('#directory-view .library-search input').focus(); document.querySelector('#directory-view .library-search input').select()");
+  await owner.call("Input.dispatchKeyEvent",{type:"keyDown",key:"Backspace",code:"Backspace",windowsVirtualKeyCode:8});
+  await owner.call("Input.dispatchKeyEvent",{type:"keyUp",key:"Backspace",code:"Backspace",windowsVirtualKeyCode:8});
+  await until(()=>owner.run("document.querySelectorAll('.directory-person').length===40"),"clearing search restores the first page");
+  await until(()=>selectFilter(owner,"Department","Synthetic Engineering"),"department filter is populated");
+  await until(()=>owner.run("document.querySelectorAll('.directory-person').length===1 && document.querySelector('.directory-person h2')?.textContent==='Employee B'"),"department filter excludes unrelated employees");
+  await until(()=>selectFilter(owner,"Location","Synthetic Pune"),"alternate location filter is available");
+  await until(()=>owner.run("document.querySelector('#directory-view .library-empty h2')?.textContent==='No employees match your filters'"),"conflicting location and department filters return an empty result");
+  await until(()=>selectFilter(owner,"Location","Synthetic Mumbai"),"location filter is populated");
+  await until(()=>owner.run("document.querySelector('.directory-person')?.innerText.includes('Synthetic Mumbai')"),"location-filtered result");
+  await fillEditor(owner,"#directory-view .library-search input","QA Analyst");
+  await until(()=>owner.run("document.querySelectorAll('.directory-person').length===1 && document.querySelector('.directory-person').innerText.includes('QA Analyst') && document.querySelector('.directory-person').innerText.includes('Reports to Employee A')"),"designation search and manager context");
+  await screenshot(owner,"organization-people-desktop.png",{width:1440,height:960,mobile:false});
+  await screenshot(owner,"organization-people-mobile.png",{width:375,height:812,mobile:false});
+  await owner.call("Emulation.clearDeviceMetricsOverride");
+  await until(()=>clickText(owner,".directory-card-list button","View profile"),"open directory profile");
+  await until(()=>owner.run("document.querySelector('.employee-profile-panel')?.innerText.includes('QA Analyst') && document.querySelector('.employee-profile-panel').innerText.includes('Reporting manager')"),"coworker profile displays organization");
+  assert.equal(await owner.run("document.querySelector('.employee-profile-panel').innerText.includes('Work email') || document.querySelector('.employee-profile-panel').innerText.includes('Employment joining date')"),false,"private fields excluded");
+  await screenshot(owner,"organization-directory-profile.png",{width:1440,height:960,mobile:false});
+  await owner.run("document.querySelector('[aria-label=\"Close profile\"]').click()");
+  await until(()=>clickText(owner,".directory-card-list button","Message"),"employee directory DM action");
+  await until(()=>owner.run("document.querySelector('.live-workspace').dataset.activeSection==='chat' && document.querySelector('.chat-title h1')?.textContent==='Employee B'"),"existing DM reused");
+
+  await selectSection(peer,"me");
+  await until(()=>peer.run("document.querySelector('.section-me')?.innerText.includes('QA Analyst')"),"Me displays actual designation");
+  await until(()=>clickText(peer,".section-me button","View my profile"),"own profile from Me");
+  await until(()=>peer.run("(()=>{const panel=document.querySelector('.employee-profile-panel');return panel?.innerText.includes('Employment joining date') && panel.innerText.includes('2024') && panel.innerText.includes('Employee A') && panel.innerText.includes('employee-b@example.test') && panel.innerText.includes('read-only')})()"),"own organization and contact information");
+  await screenshot(peer,"organization-me-profile.png",{width:1440,height:960,mobile:false});
+  await peer.run("document.querySelector('[aria-label=\"Close profile\"]').click()");
+  await until(()=>clickText(peer,".section-me button","Open account settings"),"account settings from Me");
+  await until(()=>peer.run("document.querySelector('.employee-settings')?.innerText.includes('QA Analyst') && document.querySelector('.employee-settings').innerText.includes('Synthetic Mumbai')"),"settings read-only organization fields");
+  const forbidden = await peer.run(`fetch('/api/v1/me/profile${scope}',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({designation:'Unauthorized'})}).then(r=>r.status)`);
+  assert.equal(forbidden,400);
+  await peer.run("document.querySelector('[aria-label=\"Close account settings\"]').click()");
+
+  await openAdministration(owner,until);
+  await owner.click("Employees");
+  await until(()=>owner.run("Boolean(document.querySelector('[aria-label=\"Manage Employee B\"]'))"),"admin employee list ready");
+  await owner.run("document.querySelector('[aria-label=\"Manage Employee B\"]').click()");
+  await until(()=>owner.run("document.querySelector('[aria-label=\"Read-only organization information\"]')?.innerText.includes('QA Analyst')"),"authorized admin reads organization data");
+  assert.equal(await owner.run("Boolean(document.querySelector('[aria-label=\"Read-only organization information\"] input, [aria-label=\"Read-only organization information\"] button') )"),false);
+  await screenshot(owner,"organization-admin.png",{width:1440,height:960,mobile:false});
+  await selectSection(intern,"more");
+  assert.equal(await intern.run("Boolean(document.querySelector('[aria-label=\"Workspace Administration\"]'))"),false);
+  assert.equal(await intern.run(`fetch('/api/v1/members${scope}').then(r=>r.status)`),403);
+  for(const browser of [owner,peer]) assert.equal(await browser.run(`fetch('/api/v1/members/${employee}/organization${scope}',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({designation:'Unauthorized'})}).then(r=>r.status)`),404);
+  console.log("Organization browser integration passed persisted Home context, two directory pages and return, designation search, department/location filters and empty results, authorized People and Me views, DM return, read-only administration and direct API denial.");
+}
