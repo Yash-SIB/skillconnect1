@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -35,10 +36,14 @@ func (trustedTestVerifier) Verify(_ context.Context, assertion string) (auth.Pri
 type postProbe struct {
 	service.MessagingStore
 	sender string
+	err    error
 }
 
 func (p *postProbe) CreateMessage(_ context.Context, employeeID, conversationID string, input service.MessageInput) (service.Message, bool, error) {
 	p.sender = employeeID
+	if p.err != nil {
+		return service.Message{}, false, p.err
+	}
 	return service.Message{SenderID: employeeID, ConversationID: conversationID, ClientID: input.ClientID, Body: input.Body}, true, nil
 }
 
@@ -58,6 +63,24 @@ func TestEveryMessagingRouteRequiresAuthentication(t *testing.T) {
 					t.Fatalf("%s %s returned %d %s", route.method, route.path, res.Code, res.Body.String())
 				}
 			}
+		}
+	}
+}
+
+func TestMessagingRequestFailures(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		status int
+	}{
+		{context.Canceled, http.StatusRequestTimeout},
+		{context.DeadlineExceeded, http.StatusGatewayTimeout},
+		{errors.New("database failure"), http.StatusInternalServerError},
+	} {
+		probe := &postProbe{err: fmt.Errorf("store: %w", tc.err)}
+		router := httpapi.NewRouter(service.Health{}, service.Messaging{Store: probe}, trustedTestVerifier{}, nil)
+		result := request(router, "POST", "/api/v1/conversations/"+mainWorkspace+"/messages", alex, `{"client_id":"`+casey+`","body":"hello"}`)
+		if result.Code != tc.status || strings.Contains(result.Body.String(), "store:") {
+			t.Errorf("%v: got %d, expected %d without store details", tc.err, result.Code, tc.status)
 		}
 	}
 }

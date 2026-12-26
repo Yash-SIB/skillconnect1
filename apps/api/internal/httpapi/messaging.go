@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -172,6 +173,12 @@ func handleError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "not_found", "Resource not found")
 	case errors.Is(err, service.ErrConflict):
 		writeError(w, http.StatusConflict, "conflict", "Request conflicts with an existing record")
+	case errors.Is(err, context.Canceled):
+		log.Print("messaging request canceled")
+		writeError(w, http.StatusRequestTimeout, "request_canceled", "Request canceled")
+	case errors.Is(err, context.DeadlineExceeded):
+		log.Print("messaging request deadline exceeded")
+		writeError(w, http.StatusGatewayTimeout, "deadline_exceeded", "Request deadline exceeded")
 	default:
 		log.Printf("messaging request failed (%T)", err)
 		writeError(w, http.StatusInternalServerError, "internal_error", "Could not complete the request")
