@@ -880,6 +880,14 @@ async function runScenarios() {
     await installScreenCapture(a, true);
     const screenGone = client => client.run("!document.querySelector('.screen-presentations video')");
     const connected = client => client.run("document.querySelector('.call-caption [role=status]')?.textContent.startsWith('Connected')");
+    // The previous voice invitation counts toward A's limit even after the call ends.
+    await until(() => {
+      const result = spawnSync("psql.exe", ["-X", "--no-password", "--dbname", db.href, "-Atc",
+        "SELECT NOT EXISTS (SELECT 1 FROM calls WHERE caller_id='f0000000-0000-4000-8000-000000000002' AND created_at > now() - interval '5 seconds')"],
+        { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+      assert.equal(result.status, 0, "check caller invitation interval");
+      return result.stdout.trim() === "t";
+    }, "caller invitation interval clears before the new DM");
     await a.run("document.querySelector('[aria-label=\"Start video call\"]').click()");
     await until(() => c.run("Array.from(document.querySelectorAll('button')).some(button=>button.textContent.trim()==='Accept')"), "video invitation in new DM");
     await a.run("document.querySelector('.call-camera-choice input:checked')?.click()");
