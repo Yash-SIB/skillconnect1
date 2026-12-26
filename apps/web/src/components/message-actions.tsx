@@ -80,6 +80,7 @@ export const MessageActions = memo(function MessageActions({ entry, conversation
       event.preventDefault();
       event.stopPropagation();
       popup.hidePopover();
+      pickerAnchor.current?.focus({ preventScroll: true });
     }
     window.addEventListener("keydown", dismissPicker, true);
     return () => window.removeEventListener("keydown", dismissPicker, true);
@@ -138,6 +139,7 @@ export const MessageActions = memo(function MessageActions({ entry, conversation
         popoverTarget={emojiID} aria-expanded={pickerOpen} onClick={event => {
           if (inFlight.current) { event.preventDefault(); return; }
           pickerAnchor.current = event.currentTarget;
+          event.currentTarget.focus({ preventScroll: true });
           setProblem("");
         }} />
       {canSend && <ActionButton toolbar icon={ArrowTurnBackwardIcon} className="message-toolbar-extra" label="Reply to message" onClick={() => reply(entry.id)} />}

@@ -53,10 +53,12 @@ export function useMessagePopoverPlacement(open: boolean, popupRef: RefObject<HT
 
       if (picker && !searchFocused) {
         const input = popup.querySelector<HTMLInputElement>("input");
-        if (input) {
+        if (input && getComputedStyle(input).visibility === "visible") {
           input.focus({ preventScroll: true });
           searchFocused = document.activeElement === input;
         }
+        // The lazy picker can mount its input before its styles become visible.
+        if (input && !searchFocused && !input.disabled) schedule();
       }
     }
 
@@ -65,6 +67,13 @@ export function useMessagePopoverPlacement(open: boolean, popupRef: RefObject<HT
       frame = requestAnimationFrame(() => { frame = 0; position(); });
     }
 
+    // A rapid close and reopen can coalesce into one native toggle event.
+    // Reset focus for each opening even when React keeps the picker mounted.
+    function resetPickerFocus() {
+      searchFocused = false;
+      schedule();
+    }
+    if (picker) popup.addEventListener("beforetoggle", resetPickerFocus);
     const sizes = new ResizeObserver(schedule);
     for (const element of [timeline, chatHeader, topbar]) {
       if (element) sizes.observe(element);
@@ -83,6 +92,7 @@ export function useMessagePopoverPlacement(open: boolean, popupRef: RefObject<HT
     position();
     const stopTracking = autoUpdate(anchor, popup, schedule, { animationFrame: true });
     return () => {
+      if (picker) popup.removeEventListener("beforetoggle", resetPickerFocus);
       stopTracking();
       contents.disconnect();
       sizes.disconnect();

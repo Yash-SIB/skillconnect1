@@ -56,11 +56,18 @@ export async function verifyMessageActions(owner, employee, third, until, send, 
   const searchSelector = '.reaction-picker:popover-open input[aria-label="Search emoji for a reaction"]';
   const searchAstronaut = async (useKeyboard = true) => {
     await until(() => inRow(owner, id, "Boolean(row.querySelector('.message-tools button[aria-label=\"Add reaction\"]:not(:disabled)')) && !row.querySelector('.reaction-picker:popover-open, .reaction-picker .EmojiPickerReact')"), "reaction picker is ready to reopen");
-    await clickLabel(owner, id, "Add reaction");
+    if (useKeyboard) {
+      await inRow(owner, id, 'row.querySelector(\'.message-tools button[aria-label="Add reaction"]\').focus()');
+      await owner.call("Input.dispatchKeyEvent", { type: "keyDown", key: " ", code: "Space", windowsVirtualKeyCode: 32, text: " " });
+      await owner.call("Input.dispatchKeyEvent", { type: "keyUp", key: " ", code: "Space", windowsVirtualKeyCode: 32 });
+    } else {
+      await clickLabel(owner, id, "Add reaction");
+    }
     try {
       await until(() => inRow(owner, id, "Boolean(row.querySelector('.reaction-picker:popover-open[data-positioned] input'))"), "lazy picker opens with search");
       const searchHasFocus = () => owner.run("document.activeElement?.getAttribute('aria-label')==='Search emoji for a reaction'");
       if (useKeyboard) {
+        await until(searchHasFocus, "reaction search receives initial keyboard focus");
         if (!await searchHasFocus() && !await owner.run("Boolean(document.activeElement.closest('.reaction-picker'))")) await key(owner, "Tab", 9);
         for (let tabs = 0; tabs < 16 && !await searchHasFocus(); tabs++) await key(owner, "Tab", 9, 8);
       } else {
@@ -82,6 +89,10 @@ export async function verifyMessageActions(owner, employee, third, until, send, 
   await searchAstronaut();
   await key(owner, "Escape", 27);
   await until(() => inRow(owner, id, "!row.querySelector('.reaction-picker:popover-open')"), "Escape dismisses a picker with an active search");
+  assert.equal(await inRow(owner, id, 'document.activeElement===row.querySelector(\'.message-tools button[aria-label="Add reaction"]\')'), true);
+  await clickLabel(owner, id, "Add reaction");
+  await until(() => owner.run("document.activeElement?.getAttribute('aria-label')==='Search emoji for a reaction'"), "rapid reopen restores search focus");
+  await key(owner, "Escape", 27);
   await searchAstronaut();
   await key(owner, "ArrowDown", 40);
   await key(owner, "Enter", 13);
